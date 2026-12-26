@@ -1,3 +1,4 @@
+import asyncio
 from collections.abc import AsyncGenerator
 from datetime import datetime, timedelta, timezone
 import json
@@ -6,12 +7,45 @@ from typing import Any
 import uuid
 import httpx
 from google import genai
+from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.config import settings
 
 MAX_TOOL_STEPS = 8
 MAX_HISTORY_MESSAGES = 24
+GEMINI_MAX_ATTEMPTS = 3
+GEMINI_RETRY_BASE_DELAY_SEC = 1.0
+TRANSIENT_GEMINI_CODES = {429, 500, 502, 503, 504}
+TRANSIENT_GEMINI_STATUSES = {"UNAVAILABLE", "RESOURCE_EXHAUSTED", "INTERNAL", "DEADLINE_EXCEEDED"}
+
+
+def _is_transient_gemini_error(exc: Exception) -> bool:
+    if not isinstance(exc, genai_errors.APIError):
+        return False
+    status = getattr(exc, "status", None)
+    return exc.code in TRANSIENT_GEMINI_CODES or status in TRANSIENT_GEMINI_STATUSES
+
+
+async def _generate_content_with_retry(
+    client: genai.Client,
+    *,
+    model: str,
+    contents: list[types.Content],
+    config: types.GenerateContentConfig,
+) -> Any:
+    """Retries transient Gemini overload/rate-limit errors with bounded backoff."""
+    for attempt in range(1, GEMINI_MAX_ATTEMPTS + 1):
+        try:
+            return await client.aio.models.generate_content(
+                model=model,
+                contents=contents,
+                config=config,
+            )
+        except Exception as exc:
+            if attempt >= GEMINI_MAX_ATTEMPTS or not _is_transient_gemini_error(exc):
+                raise
+            await asyncio.sleep(GEMINI_RETRY_BASE_DELAY_SEC * (2 ** (attempt - 1)))
 
 # In-memory multi-turn conversation store keyed by (user_id, session_id)
 _CONVERSATION_STORE: dict[tuple[str, str], list[dict[str, str]]] = {}
@@ -241,6 +275,8 @@ async def run_agent_stream(
     """
     started_at = time.perf_counter()
     tool_calls_count = 0
+    input_tokens = 0
+    output_tokens = 0
     user_id = user_profile["id"]
 
     if not settings.GEMINI_API_KEY:
@@ -280,11 +316,17 @@ async def run_agent_stream(
     try:
         client = genai.Client(api_key=settings.GEMINI_API_KEY)
         for _step in range(MAX_TOOL_STEPS):
-            response = await client.aio.models.generate_content(
+            response = await _generate_content_with_retry(
+                client,
                 model=settings.GEMINI_MODEL,
                 contents=contents,
                 config=config,
             )
+
+            usage = getattr(response, "usage_metadata", None)
+            if usage is not None:
+                input_tokens += int(getattr(usage, "prompt_token_count", 0) or 0)
+                output_tokens += int(getattr(usage, "candidates_token_count", 0) or 0)
 
             candidate = response.candidates[0] if response.candidates else None
             if not candidate or not candidate.content:
@@ -361,6 +403,10 @@ async def run_agent_stream(
                 "message": final_text,
                 "tool_calls_count": tool_calls_count,
                 "total_latency_ms": total_ms,
+                "usage": {
+                    "input_tokens": input_tokens,
+                    "output_tokens": output_tokens,
+                },
             },
         )
     except Exception as exc:

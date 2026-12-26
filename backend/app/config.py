@@ -1,5 +1,5 @@
 from pathlib import Path
-from pydantic import field_validator
+from pydantic import field_validator, model_validator
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 ROOT_ENV = Path(__file__).resolve().parents[2] / ".env"
@@ -20,6 +20,7 @@ class Settings(BaseSettings):
     JWT_ALGORITHM: str = "HS256"
     JWT_EXPIRE_HOURS: int = 24
     CORS_ORIGIN: str = "http://localhost:3000"
+    PORT: int = 8000
 
     HIGH_VALUE_THRESHOLD_INR: int = 2000
     CONFIRMATION_TTL_SECONDS: int = 300
@@ -28,7 +29,7 @@ class Settings(BaseSettings):
     # Phase 5: Genie Agent settings
     GEMINI_API_KEY: str = ""
     GEMINI_MODEL: str = DEFAULT_GEMINI_MODEL
-    MCP_SERVER_URL: str = "http://127.0.0.1:8000/mcp/"
+    MCP_SERVER_URL: str = ""
 
     @field_validator("GEMINI_API_KEY", "MCP_SERVER_URL", mode="before")
     @classmethod
@@ -42,6 +43,13 @@ class Settings(BaseSettings):
         if model.startswith("models/"):
             model = model[len("models/") :]
         return model or DEFAULT_GEMINI_MODEL
+
+    @model_validator(mode="after")
+    def _default_mcp_server_url(self) -> "Settings":
+        # Production loopback default: call our own /mcp/ on the bound PORT.
+        if not self.MCP_SERVER_URL:
+            self.MCP_SERVER_URL = f"http://127.0.0.1:{self.PORT}/mcp/"
+        return self
 
 
 settings = Settings()

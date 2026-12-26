@@ -1,5 +1,7 @@
 ﻿# Secrets & environment
 .env
+.env.*
+!.env.example
 backend/.env
 frontend/.env
 *.local

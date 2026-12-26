@@ -11,7 +11,7 @@ export function CartSidebar({ cart, order }: Props) {
   const currentStepIdx = order ? ORDER_STEPS.indexOf(order.status) : -1;
 
   return (
-    <aside className="flex w-full flex-col gap-4 lg:w-80 lg:shrink-0">
+    <aside className="flex w-full flex-col gap-4 lg:w-72 lg:shrink-0">
       {/* Live Cart Panel */}
       <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
         <div className="mb-3 flex items-center justify-between">

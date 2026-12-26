@@ -213,7 +213,7 @@ export default function App() {
     <div className="flex min-h-screen flex-col">
       <ProfileBar profile={profile} loading={initializing} onApply={initSession} />
 
-      <main className="mx-auto flex w-full max-w-6xl flex-1 flex-col gap-4 p-4 lg:flex-row">
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 lg:flex-row">
         {/* Streaming Chat Column */}
         <section className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
           <div className="flex-1 space-y-4 overflow-y-auto p-4">

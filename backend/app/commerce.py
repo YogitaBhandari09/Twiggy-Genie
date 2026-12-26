@@ -4,7 +4,8 @@ import json
 import math
 import secrets
 from datetime import datetime, timedelta, timezone
-from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi import APIRouter, Depends, HTTPException, Query, Request
+from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from sqlalchemy import select
 from sqlalchemy.orm import Session, selectinload
@@ -612,6 +613,92 @@ def get_order(
     if order is None:
         raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
     return _serialize_order(order)
+
+
+@router.get("/orders/{order_id}/stream")
+async def stream_order_status(
+    order_id: str,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> StreamingResponse:
+    """Replays order_events as SSE and streams new simulator status transitions live."""
+    order = db.scalar(
+        select(Order).where(Order.id == order_id, Order.user_id == current_user.id)
+    )
+    if order is None:
+        raise HTTPException(status_code=404, detail=f"Order {order_id} not found")
+
+    user_id = current_user.id
+
+    async def event_generator():
+        seen_event_ids: set[str] = set()
+        sent_snapshot = False
+        poll_interval = min(1.5, max(0.25, settings.ORDER_TICK_SECONDS / 4))
+        try:
+            while True:
+                if await request.is_disconnected():
+                    break
+                poll_db = SessionLocal()
+                try:
+                    current = poll_db.scalar(
+                        select(Order)
+                        .where(Order.id == order_id, Order.user_id == user_id)
+                        .options(selectinload(Order.events))
+                    )
+                    if current is None:
+                        yield f"data: {json.dumps({'type': 'error', 'message': 'Order not found'})}\n\n"
+                        break
+                    events = list(current.events or [])
+                    for event in events:
+                        if event.id in seen_event_ids:
+                            continue
+                        seen_event_ids.add(event.id)
+                        payload = {
+                            "type": "order_event",
+                            "order_id": current.id,
+                            "status": event.status,
+                            "note": event.note,
+                            "created_at": ensure_utc(event.created_at).isoformat(),
+                            "current_status": current.status,
+                        }
+                        yield f"data: {json.dumps(payload)}\n\n"
+                    if not events and not sent_snapshot:
+                        sent_snapshot = True
+                        payload = {
+                            "type": "order_event",
+                            "order_id": current.id,
+                            "status": current.status,
+                            "note": "Order status snapshot",
+                            "created_at": ensure_utc(current.placed_at).isoformat(),
+                            "current_status": current.status,
+                        }
+                        yield f"data: {json.dumps(payload)}\n\n"
+                    if current.status in ("DELIVERED", "CANCELLED"):
+                        done_payload = {
+                            "type": "done",
+                            "order_id": current.id,
+                            "status": current.status,
+                            "total": current.total,
+                            "eta_minutes": current.eta_minutes,
+                        }
+                        yield f"data: {json.dumps(done_payload)}\n\n"
+                        break
+                finally:
+                    poll_db.close()
+                await asyncio.sleep(poll_interval)
+        except asyncio.CancelledError:
+            return
+
+    return StreamingResponse(
+        event_generator(),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
 
 
 @router.post("/orders/{order_id}/cancel", response_model=OrderOut)
