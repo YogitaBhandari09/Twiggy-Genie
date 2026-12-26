@@ -1,0 +1,96 @@
+from fastapi import APIRouter, Depends, HTTPException
+from fastapi.responses import StreamingResponse
+from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
+from pydantic import BaseModel, Field, field_validator
+
+from app.agent import clear_history, get_time_of_day_context, run_agent_stream
+from app.auth import get_current_user
+from app.models import User
+
+router = APIRouter(prefix="/api/chat", tags=["Genie Agent"])
+bearer_scheme = HTTPBearer(auto_error=False)
+
+
+class ChatRequest(BaseModel):
+    message: str = Field(min_length=1, max_length=2000)
+    session_id: str = Field(default="default", min_length=1, max_length=100)
+
+    @field_validator("message")
+    @classmethod
+    def _validate_message(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("message cannot be blank")
+        return cleaned
+
+    @field_validator("session_id")
+    @classmethod
+    def _validate_session_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("session_id cannot be blank")
+        return cleaned
+
+
+class ResetChatRequest(BaseModel):
+    session_id: str = Field(default="default", min_length=1, max_length=100)
+
+    @field_validator("session_id")
+    @classmethod
+    def _validate_session_id(cls, value: str) -> str:
+        cleaned = value.strip()
+        if not cleaned:
+            raise ValueError("session_id cannot be blank")
+        return cleaned
+
+
+@router.get("/greeting")
+def get_greeting(current_user: User = Depends(get_current_user)) -> dict[str, str]:
+    window, hint = get_time_of_day_context()
+    return {
+        "meal_window": window,
+        "greeting": f"Hey {current_user.name}! {hint} (Diet: {current_user.diet}, City: {current_user.city})",
+    }
+
+
+@router.post("/reset")
+def reset_chat(
+    body: ResetChatRequest,
+    current_user: User = Depends(get_current_user),
+) -> dict[str, str]:
+    clear_history(current_user.id, body.session_id)
+    return {"status": "cleared", "session_id": body.session_id}
+
+
+@router.post("")
+async def chat_stream(
+    body: ChatRequest,
+    credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
+    current_user: User = Depends(get_current_user),
+) -> StreamingResponse:
+    if credentials is None:
+        raise HTTPException(status_code=401, detail="Missing bearer token")
+
+    user_profile = {
+        "id": current_user.id,
+        "name": current_user.name,
+        "city": current_user.city,
+        "diet": current_user.diet,
+        "allergens": list(current_user.allergens or []),
+        "default_budget": current_user.default_budget,
+    }
+
+    return StreamingResponse(
+        run_agent_stream(
+            user_profile=user_profile,
+            bearer_token=credentials.credentials,
+            message=body.message,
+            session_id=body.session_id,
+        ),
+        media_type="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache",
+            "Connection": "keep-alive",
+            "X-Accel-Buffering": "no",
+        },
+    )
