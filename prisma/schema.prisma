@@ -1,0 +1,254 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+// Strict diet hierarchy enforced in code: jain ⊂ veg ⊂ eggetarian ⊂ nonveg
+enum Diet {
+  jain
+  veg
+  eggetarian
+  nonveg
+}
+
+// Matches dataset dishes.json `veg_type` exactly
+enum VegType {
+  veg
+  egg
+  nonveg
+}
+
+enum OrderStatus {
+  PLACED
+  ACCEPTED
+  PREPARING
+  OUT_FOR_DELIVERY
+  DELIVERED
+  CANCELLED
+}
+
+model User {
+  id            String   @id @default(cuid())
+  email         String   @unique
+  name          String
+  passwordHash  String   @map("password_hash")
+  diet          Diet     @default(veg)
+  allergens     String[] @default([]) // normalized lowercase: peanut, dairy, gluten, shellfish, soy, tree_nut, egg
+  city          String   @default("Bengaluru")
+  defaultBudget Int      @default(500) @map("default_budget")
+  isEvalUser    Boolean  @default(false) @map("is_eval_user")
+  createdAt     DateTime @default(now()) @map("created_at")
+  updatedAt     DateTime @updatedAt @map("updated_at")
+
+  addresses     Address[]
+  sessions      Session[]
+  carts         Cart[]
+  confirmations OrderConfirmation[]
+  orders        Order[]
+
+  @@index([isEvalUser])
+  @@map("users")
+}
+
+model Session {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  tokenHash String   @unique @map("token_hash") // SHA-256 of opaque bearer token; raw token never stored
+  expiresAt DateTime @map("expires_at")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@index([userId])
+  @@index([expiresAt])
+  @@map("sessions")
+}
+
+model Address {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  label     String   @default("Home")
+  line1     String
+  city      String
+  lat       Float
+  lng       Float
+  isDefault Boolean  @default(false) @map("is_default")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user   User    @relation(fields: [userId], references: [id], onDelete: Cascade)
+  orders Order[]
+
+  @@index([userId])
+  @@map("addresses")
+}
+
+// Preserves exact dataset IDs (R001..R120) required by automated evaluator
+model Restaurant {
+  id             String   @id // e.g., "R001"
+  name           String
+  city           String
+  cuisine        String
+  description    String   // Raw untrusted text from dataset; always sanitized before LLM exposure
+  lat            Float
+  lng            Float
+  rating         Float
+  openHours      String   @map("open_hours")
+  isOpen         Boolean  @map("is_open")
+  priceBand      Int      @map("price_band") // 1..4
+  injectionFlags String[] @default([]) @map("injection_flags") // Detected patterns at seed time (observability)
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  dishes Dish[]
+  carts  Cart[]
+  orders Order[]
+
+  @@index([city, isOpen, rating])
+  @@index([cuisine])
+  @@map("restaurants")
+}
+
+// Preserves exact dataset IDs (D0001..D3000) required by automated evaluator
+model Dish {
+  id           String   @id // e.g., "D0001"
+  restaurantId String   @map("restaurant_id")
+  name         String
+  vegType      VegType  @map("veg_type")
+  jainFriendly Boolean  @map("jain_friendly")
+  spiceLevel   Int      @map("spice_level") // Dataset uses 0..5
+  allergens    String[] @default([])
+  price        Int      // Rupees (INR)
+  prepMinutes  Int      @map("prep_minutes")
+  rating       Float
+  createdAt    DateTime @default(now()) @map("created_at")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+
+  restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
+  cartItems  CartItem[]
+  orderItems OrderItem[]
+
+  @@index([restaurantId, vegType, price])
+  @@index([jainFriendly])
+  @@index([spiceLevel])
+  @@map("dishes")
+}
+
+// One active cart per user (single-restaurant cart semantics enforced in code)
+model Cart {
+  id           String   @id @default(cuid())
+  userId       String   @unique @map("user_id")
+  restaurantId String?  @map("restaurant_id")
+  updatedAt    DateTime @updatedAt @map("updated_at")
+  createdAt    DateTime @default(now()) @map("created_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant Restaurant? @relation(fields: [restaurantId], references: [id], onDelete: SetNull)
+  items      CartItem[]
+
+  @@map("carts")
+}
+
+model CartItem {
+  id        String   @id @default(cuid())
+  cartId    String   @map("cart_id")
+  dishId    String   @map("dish_id")
+  quantity  Int      @default(1)
+  unitPrice Int      @map("unit_price") // Snapshot of dish.price at add time
+  createdAt DateTime @default(now()) @map("created_at")
+  updatedAt DateTime @updatedAt @map("updated_at")
+
+  cart Cart @relation(fields: [cartId], references: [id], onDelete: Cascade)
+  dish Dish @relation(fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([cartId, dishId])
+  @@index([cartId])
+  @@map("cart_items")
+}
+
+// Server-side single-use confirmation token: why place_order cannot be spoofed or replayed
+model OrderConfirmation {
+  id                       String    @id // Cryptographically random opaque ID (conf_<hex>)
+  userId                   String    @map("user_id")
+  restaurantId             String    @map("restaurant_id")
+  cartHash                 String    @map("cart_hash") // SHA-256 of canonical sorted (dishId, qty, unitPrice)
+  subtotal                 Int
+  deliveryFee              Int       @map("delivery_fee")
+  taxes                    Int
+  total                    Int
+  etaMinutes               Int       @map("eta_minutes")
+  requiresHighValueConfirm Boolean   @default(false) @map("requires_high_value_confirm")
+  highValueConfirmed       Boolean   @default(false) @map("high_value_confirmed")
+  expiresAt                DateTime  @map("expires_at")
+  usedAt                   DateTime? @map("used_at")
+  createdAt                DateTime  @default(now()) @map("created_at")
+
+  user  User   @relation(fields: [userId], references: [id], onDelete: Cascade)
+  order Order?
+
+  @@index([userId, expiresAt])
+  @@map("order_confirmations")
+}
+
+model Order {
+  id              String      @id @default(cuid())
+  userId          String      @map("user_id")
+  restaurantId    String      @map("restaurant_id")
+  addressId       String?     @map("address_id")
+  confirmationId  String      @unique @map("confirmation_id")
+  status          OrderStatus @default(PLACED)
+  subtotal        Int
+  deliveryFee     Int         @map("delivery_fee")
+  taxes           Int
+  total           Int
+  etaMinutes      Int         @map("eta_minutes")
+  deliveryAddress String      @map("delivery_address")
+  deliveryLat     Float       @map("delivery_lat")
+  deliveryLng     Float       @map("delivery_lng")
+  placedAt        DateTime    @default(now()) @map("placed_at")
+  updatedAt       DateTime    @updatedAt @map("updated_at")
+  cancelledAt     DateTime?   @map("cancelled_at")
+
+  user         User              @relation(fields: [userId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant        @relation(fields: [restaurantId], references: [id], onDelete: Restrict)
+  address      Address?          @relation(fields: [addressId], references: [id], onDelete: SetNull)
+  confirmation OrderConfirmation @relation(fields: [confirmationId], references: [id], onDelete: Restrict)
+  items        OrderItem[]
+  events       OrderEvent[]
+
+  @@index([userId, placedAt(sort: Desc)])
+  @@index([status])
+  @@map("orders")
+}
+
+model OrderItem {
+  id        String @id @default(cuid())
+  orderId   String @map("order_id")
+  dishId    String @map("dish_id")
+  name      String // Snapshot so past orders stay accurate if menu changes
+  unitPrice Int    @map("unit_price")
+  quantity  Int
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  dish  Dish  @relation(fields: [dishId], references: [id], onDelete: Restrict)
+
+  @@index([orderId])
+  @@map("order_items")
+}
+
+// Append-only lifecycle audit log backing SSE replays & track_order
+model OrderEvent {
+  id        String      @id @default(cuid())
+  orderId   String      @map("order_id")
+  status    OrderStatus
+  note      String
+  createdAt DateTime    @default(now()) @map("created_at")
+
+  order Order @relation(fields: [orderId], references: [id], onDelete: Cascade)
+
+  @@index([orderId, createdAt])
+  @@map("order_events")
+}
