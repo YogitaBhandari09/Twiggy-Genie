@@ -19,3 +19,7 @@ frontend/dist/
 # Local dataset & build artifacts
 data/
 *.zip
+
+# Editor & AI agent configs
+.kilo/
+.vscode/
