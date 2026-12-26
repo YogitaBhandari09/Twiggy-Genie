@@ -1,25 +1,21 @@
-# Dependencies
-node_modules/
-.venv/
-venv/
-
-# Environment files (keep .env.example tracked)
+﻿# Secrets & environment
 .env
-.env.*
-!.env.example
+backend/.env
+frontend/.env
+*.local
 
-# Python bytecode and test caches
+# Python
+.venv/
+backend/.venv/
 __pycache__/
 *.py[cod]
-*.pyo
 .pytest_cache/
-.mypy_cache/
-.ruff_cache/
-*.egg-info/
 
-# Local dataset cache (seed script downloads it automatically)
+# Node / Frontend
+node_modules/
+frontend/node_modules/
+frontend/dist/
+
+# Local dataset & build artifacts
 data/
-
-# Local editor / agent tooling
-.kilo/
-.vscode/
+*.zip
