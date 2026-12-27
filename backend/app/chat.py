@@ -1,13 +1,17 @@
 from typing import Any
 
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
 from pydantic import BaseModel, Field, field_validator
+from sqlalchemy.orm import Session
 
 from app.agent import clear_history, get_time_of_day_context, run_agent_stream
-from app.auth import get_current_user
+from app.auth import get_current_user, get_default_address
 from app.context import get_weather_context
+from app.database import get_db
 from app.models import User
 
 router = APIRouter(prefix="/api/chat", tags=["Genie Agent"])
@@ -48,9 +52,13 @@ class ResetChatRequest(BaseModel):
 
 
 @router.get("/greeting")
-def get_greeting(current_user: User = Depends(get_current_user)) -> dict[str, Any]:
+def get_greeting(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> dict[str, Any]:
     window, hint = get_time_of_day_context()
-    weather = get_weather_context(current_user.city)
+    addr = get_default_address(db, current_user)
+    weather = get_weather_context(current_user.city, addr.lat if addr else None, addr.lng if addr else None)
     weather_part = f" It's {weather['description']} and {weather['temperature_c']}°C in {current_user.city} — {weather['hint']}" if weather else ""
     return {
         "meal_window": window,
@@ -73,10 +81,12 @@ async def chat_stream(
     body: ChatRequest,
     credentials: HTTPAuthorizationCredentials | None = Depends(bearer_scheme),
     current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
 ) -> StreamingResponse:
     if credentials is None:
         raise HTTPException(status_code=401, detail="Missing bearer token")
 
+    addr = get_default_address(db, current_user)
     user_profile = {
         "id": current_user.id,
         "name": current_user.name,
@@ -84,6 +94,8 @@ async def chat_stream(
         "diet": current_user.diet,
         "allergens": list(current_user.allergens or []),
         "default_budget": current_user.default_budget,
+        "lat": addr.lat if addr else None,
+        "lng": addr.lng if addr else None,
     }
 
     return StreamingResponse(

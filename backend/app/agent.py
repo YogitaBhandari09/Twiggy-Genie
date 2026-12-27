@@ -75,7 +75,9 @@ def build_system_prompt(user_profile: dict[str, Any]) -> str:
     window, hint = get_time_of_day_context()
     allergens = ", ".join(user_profile.get("allergens") or []) or "none"
     city = user_profile.get("city", "Bengaluru")
-    weather = get_weather_context(city)
+    lat = user_profile.get("lat")
+    lng = user_profile.get("lng")
+    weather = get_weather_context(city, lat, lng)
     weather_line = f"- Weather in {city}: {weather['description']}, {weather['temperature_c']}°C — {weather['hint']}" if weather else f"- Weather in {city}: not available (time-of-day only)"
     return f"""You are **Genie**, Twiggy's friendly, sharp AI food-ordering assistant.
 

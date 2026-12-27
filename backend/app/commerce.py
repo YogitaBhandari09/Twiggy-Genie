@@ -4,6 +4,7 @@ import json
 import math
 import secrets
 from datetime import datetime, timedelta, timezone
+from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
@@ -266,6 +267,81 @@ def search_restaurants(
 
     results.sort(key=lambda x: (-int(x.is_open), x.eta_minutes, -x.rating))
     return results
+
+
+@router.get("/recommendations", response_model=list[dict[str, Any]])
+def recommendations(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+) -> list[dict[str, Any]]:
+    """Weather + time-of-day aware dish recommendations backed by real catalogue data.
+
+    Every recommendation is filtered through the deterministic guardrails
+    (open restaurant, user diet, user allergens) so Gemini never needs to
+    invent or validate anything. Returns compact dish cards for the UI.
+    """
+    from app.context import get_weather_context, time_of_day_categories, weather_based_categories
+
+    window, _hint = get_time_of_day_context()
+    addr = get_default_address(db, current_user)
+    u_lat, u_lng = (addr.lat, addr.lng) if addr else city_coords(current_user.city)
+    weather = get_weather_context(current_user.city, u_lat, u_lng)
+
+    preferred_categories = set()
+    if weather:
+        preferred_categories |= set(weather_based_categories(weather.get("condition"), weather.get("temperature_c")))
+    preferred_categories |= set(time_of_day_categories(window))
+
+    # Fetch open restaurants in the user's city with dishes
+    stmt = select(Restaurant).options(selectinload(Restaurant.dishes)).where(
+        Restaurant.city.ilike(current_user.city),
+        Restaurant.is_open == True,  # noqa: E712
+    )
+    restaurants = db.scalars(stmt).all()
+
+    cards: list[dict[str, Any]] = []
+    for r in restaurants:
+        dist_km = haversine_km(u_lat, u_lng, r.lat, r.lng)
+        for d in r.dishes:
+            # Guardrails: diet + allergens (deterministic, server-side)
+            try:
+                check_diet(d.name, d.veg_type, d.jain_friendly, current_user.diet)
+                check_allergens(d.name, list(d.allergens or []), list(current_user.allergens or []))
+            except HTTPException:
+                continue
+
+            # Score by category match
+            score = 0
+            name_l = (d.name or "").lower()
+            cuisine_l = (r.cuisine or "").lower()
+            for cat in preferred_categories:
+                if cat in name_l or cat in cuisine_l:
+                    score += 1
+
+            cards.append(
+                {
+                    "dish_id": d.id,
+                    "name": d.name,
+                    "restaurant_id": r.id,
+                    "restaurant_name": r.name,
+                    "cuisine": r.cuisine,
+                    "veg_type": d.veg_type,
+                    "jain_friendly": d.jain_friendly,
+                    "allergens": list(d.allergens or []),
+                    "price": d.price,
+                    "rating": d.rating,
+                    "spice_level": d.spice_level,
+                    "prep_minutes": d.prep_minutes,
+                    "eta_minutes": d.prep_minutes + max(5, round(dist_km * 3)),
+                    "distance_km": round(dist_km, 1),
+                    "score": score,
+                    "description": sanitize_restaurant_text(d.name)[0],  # dish name is trusted-ish; still wrap
+                }
+            )
+
+    # Sort: category matches first, then rating, then price (budget-friendly)
+    cards.sort(key=lambda c: (-c["score"], -c["rating"], c["price"]))
+    return cards[:12]
 
 
 @router.get("/restaurants/{restaurant_id}/menu", response_model=RestaurantMenuOut)

@@ -384,6 +384,8 @@ def leave_group(
     db.execute(delete(GroupCartItem).where(GroupCartItem.group_id == group_id, GroupCartItem.user_id == current_user.id))
 
     if current_user.id == group.owner_id:
+        # Owner leaving cancels the whole group and clears all participants' items
+        db.execute(delete(GroupCartItem).where(GroupCartItem.group_id == group_id))
         group.status = "CANCELLED"
         db.commit()
         return {"status": "cancelled", "group_id": group_id, "reason": "owner left"}

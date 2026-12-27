@@ -365,73 +365,109 @@ def test_group_leave_owner_cancels():
 
 # ---------- Weather Context ----------
 
-def test_weather_context_missing_key_returns_none():
-    """When OPENWEATHER_KEY is empty, get_weather_context returns None (no crash)."""
+def _openmeteo_success_resp():
+    return SimpleNamespace(
+        status_code=200,
+        json=lambda: {
+            "current_weather": {
+                "weathercode": 0,
+                "temperature": 27.0,
+            }
+        },
+    )
+
+
+def _make_mock_get(openweather_resp, openmeteo_resp):
+    """Return a side_effect that serves different responses by URL."""
+    def fake_get(url, *args, **kwargs):
+        if "openweathermap.org" in str(url):
+            return openweather_resp
+        if "open-meteo.com" in str(url):
+            return openmeteo_resp
+        raise AssertionError(f"Unexpected URL: {url}")
+    return fake_get
+
+
+def test_weather_context_missing_key_falls_back_to_openmeteo():
+    """When OPENWEATHER_KEY is empty, Open-Meteo zero-key fallback returns weather (no crash)."""
     import app.context as ctx
     original_key = ctx.settings.OPENWEATHER_KEY
     ctx.settings.OPENWEATHER_KEY = ""
     _WEATHER_CACHE.clear()
     try:
-        result = get_weather_context("Bengaluru")
+        # OpenWeather is skipped (no key); Open-Meteo is called
+        ow_resp = SimpleNamespace(status_code=401, json=lambda: {})
+        om_resp = _openmeteo_success_resp()
+        with patch("httpx.Client.get", side_effect=_make_mock_get(ow_resp, om_resp)):
+            result = get_weather_context("Bengaluru")
+        assert result is not None
+        assert result["city"] == "Bengaluru"
+        assert result["source"] == "openmeteo"
+        assert "hint" in result
+    finally:
+        ctx.settings.OPENWEATHER_KEY = original_key
+        _WEATHER_CACHE.clear()
+
+
+def test_weather_context_both_apis_fail_returns_none():
+    """When both OpenWeather and Open-Meteo fail, get_weather_context returns None (no crash)."""
+    import app.context as ctx
+    original_key = ctx.settings.OPENWEATHER_KEY
+    ctx.settings.OPENWEATHER_KEY = "fake-key"
+    _WEATHER_CACHE.clear()
+    try:
+        ow_resp = SimpleNamespace(status_code=401, json=lambda: {})
+        om_resp = SimpleNamespace(status_code=500, json=lambda: {})
+        with patch("httpx.Client.get", side_effect=_make_mock_get(ow_resp, om_resp)):
+            result = get_weather_context("Bengaluru")
         assert result is None
     finally:
         ctx.settings.OPENWEATHER_KEY = original_key
         _WEATHER_CACHE.clear()
 
 
-def test_weather_context_http_failure_returns_none():
-    """When OpenWeather API fails, get_weather_context returns None (no crash)."""
+def test_weather_context_openweather_non200_falls_back_to_openmeteo():
+    """When OpenWeather returns non-200, Open-Meteo fallback still returns weather."""
     import app.context as ctx
     original_key = ctx.settings.OPENWEATHER_KEY
     ctx.settings.OPENWEATHER_KEY = "fake-key"
     _WEATHER_CACHE.clear()
     try:
-        with patch("httpx.Client.get") as mock_get:
-            mock_get.side_effect = Exception("Network down")
+        ow_resp = SimpleNamespace(status_code=502, json=lambda: {})
+        om_resp = _openmeteo_success_resp()
+        with patch("httpx.Client.get", side_effect=_make_mock_get(ow_resp, om_resp)):
             result = get_weather_context("Bengaluru")
-            assert result is None
+        assert result is not None
+        assert result["source"] == "openmeteo"
+        assert "hint" in result
     finally:
         ctx.settings.OPENWEATHER_KEY = original_key
         _WEATHER_CACHE.clear()
 
 
-def test_weather_context_non_200_returns_none():
-    """When OpenWeather returns non-200, get_weather_context returns None."""
-    import app.context as ctx
-    original_key = ctx.settings.OPENWEATHER_KEY
-    ctx.settings.OPENWEATHER_KEY = "fake-key"
-    _WEATHER_CACHE.clear()
-    try:
-        mock_resp = SimpleNamespace(status_code=401, json=lambda: {})
-        with patch("httpx.Client.get", return_value=mock_resp):
-            result = get_weather_context("Bengaluru")
-            assert result is None
-    finally:
-        ctx.settings.OPENWEATHER_KEY = original_key
-        _WEATHER_CACHE.clear()
-
-
-def test_weather_context_success_returns_dict():
+def test_weather_context_openweather_success_returns_dict():
     """When OpenWeather succeeds, get_weather_context returns a dict with hint."""
     import app.context as ctx
     original_key = ctx.settings.OPENWEATHER_KEY
     ctx.settings.OPENWEATHER_KEY = "fake-key"
     _WEATHER_CACHE.clear()
     try:
-        mock_resp = SimpleNamespace(
+        ow_resp = SimpleNamespace(
             status_code=200,
             json=lambda: {
                 "weather": [{"main": "Clear", "description": "clear sky"}],
                 "main": {"temp": 28.5, "humidity": 60},
             },
         )
-        with patch("httpx.Client.get", return_value=mock_resp):
+        om_resp = None  # not called
+        with patch("httpx.Client.get", side_effect=_make_mock_get(ow_resp, om_resp)):
             result = get_weather_context("Bengaluru")
-            assert result is not None
-            assert result["city"] == "Bengaluru"
-            assert result["temperature_c"] == 28.5
-            assert "hint" in result
-            assert "lovely" in result["hint"].lower() or "great" in result["hint"].lower()
+        assert result is not None
+        assert result["city"] == "Bengaluru"
+        assert result["temperature_c"] == 28.5
+        assert result["source"] == "openweather"
+        assert "hint" in result
+        assert "lovely" in result["hint"].lower() or "great" in result["hint"].lower()
     finally:
         ctx.settings.OPENWEATHER_KEY = original_key
         _WEATHER_CACHE.clear()
@@ -444,17 +480,20 @@ def test_weather_context_cache_works():
     ctx.settings.OPENWEATHER_KEY = "fake-key"
     _WEATHER_CACHE.clear()
     try:
-        mock_resp = SimpleNamespace(
+        ow_resp = SimpleNamespace(
             status_code=200,
             json=lambda: {
                 "weather": [{"main": "Rain", "description": "light rain"}],
                 "main": {"temp": 22.0, "humidity": 80},
             },
         )
+        om_resp = None
         call_count = {"n": 0}
-        def fake_get(*args, **kwargs):
+        def fake_get(url, *args, **kwargs):
             call_count["n"] += 1
-            return mock_resp
+            if "openweathermap.org" in str(url):
+                return ow_resp
+            raise AssertionError(f"Unexpected URL: {url}")
         with patch("httpx.Client.get", side_effect=fake_get):
             r1 = get_weather_context("Bengaluru")
             r2 = get_weather_context("Bengaluru")
