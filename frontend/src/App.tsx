@@ -21,6 +21,8 @@ import { OrderHistoryPanel } from "./components/OrderHistoryPanel";
 import { ProfileBar } from "./components/ProfileBar";
 import { ToolTrace } from "./components/ToolTrace";
 import VoiceControl from "./components/VoiceControl";
+import type { VoiceRef } from "./components/VoiceControl";
+import { toSpokenSummary } from "./voiceSummary";
 import type {
   CartState,
   ChatMessage,
@@ -122,10 +124,11 @@ export default function App() {
 
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
-  const voiceRef = useRef<any>(null);
+  const voiceRef = useRef<VoiceRef | null>(null);
   const toastTimer = useRef<number | null>(null);
   const lastOrderStatusRef = useRef<{ id: string; status: string } | null>(null);
   const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN" | "en-US">("en-IN");
+  const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
 
   const showToast = useCallback((message: string, kind: ToastKind = "info") => {
     setToast({ id: Date.now(), message, kind });
@@ -140,6 +143,8 @@ export default function App() {
   }, []);
 
   const initSession = async (nextProfile: EvalProfile) => {
+    voiceRef.current?.cancelPending();
+    voiceRef.current?.stop();
     setInitializing(true);
     setMessages([]);
     setCart({ items: [], total: 0 });
@@ -326,9 +331,12 @@ export default function App() {
     }
   };
 
-  const sendMessage = async (rawText: string) => {
+  const sendMessage = async (rawText: string, initiatedByVoice = false) => {
     const text = rawText.trim();
     if (!text || !token || sending) return;
+
+    // Never allow two spoken replies to overlap between turns.
+    voiceRef.current?.stop();
 
     const userMsgId = `u_${Date.now()}`;
     const assistantMsgId = `a_${Date.now()}`;
@@ -393,9 +401,11 @@ export default function App() {
             )
           );
           void fetchCart(token).then(setCart);
-          // Speak the assistant reply in the selected language
-          if (event.message && voiceRef.current) {
-            voiceRef.current.speak(event.message, voiceLang);
+          // Only voice-initiated turns speak, and only once the reply is complete.
+          // Typed turns stay 100% silent; the chat keeps the full elaborated text.
+          if (initiatedByVoice && voiceOutputEnabled && event.message && voiceRef.current) {
+            const summary = toSpokenSummary(event.message);
+            if (summary) voiceRef.current.speak(summary, voiceLang);
           }
         } else if (event.type === "error") {
           setMessages((prev) =>
@@ -739,7 +749,10 @@ export default function App() {
                 ref={inputRef}
                 type="text"
                 value={input}
-                onChange={(e) => setInput(e.target.value)}
+                onChange={(e) => {
+                  voiceRef.current?.cancelPending();
+                  setInput(e.target.value);
+                }}
                 disabled={initializing || sending || !token}
                 placeholder="Ask in English or Hinglish... (e.g., spicy veg under ₹300)"
                 className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500"
@@ -747,12 +760,21 @@ export default function App() {
               />
               <VoiceControl
                 ref={voiceRef}
-                onResult={(text: string) => {
-                  setInput(text);
-                  inputRef.current?.focus();
+                onResult={(text: string, autoSend = false) => {
+                  if (autoSend) {
+                    void sendMessage(text, true);
+                  } else {
+                    setInput(text);
+                    inputRef.current?.focus();
+                  }
                 }}
                 disabled={initializing || sending || !token}
                 lang={voiceLang}
+                voiceOutputEnabled={voiceOutputEnabled}
+                onToggleVoiceOutput={() => {
+                  setVoiceOutputEnabled((enabled) => !enabled);
+                  voiceRef.current?.stop();
+                }}
               />
             </div>
             <div className="flex items-center gap-2">
