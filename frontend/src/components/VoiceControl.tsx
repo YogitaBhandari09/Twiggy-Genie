@@ -24,23 +24,70 @@ interface VoiceRef {
   cancelPending: () => void;
 }
 
-function pickVoice(
+// Strong transliterated Hindi/Urdu discourse markers (not generic menu words
+// like "Paneer" or "Dosa", which also appear in clean English replies).
+const HINGLISH_MARKERS = /\b(?:kya|kaise|hai|hain|haan|nahi|nahin|karo|karna|kare|kar\s?do|kar\s?dun|kar\s?doon|karun|chahiye|mujhe|mere|mera|batao|bataye|dikhao|dikha\s?do|aap|tum|thoda|thodi|bahut|accha|achha|theek|shayad|zaroor|bilkul|abhi|aaj|kal|mein|ko|se|ka|ki|ke|wala|wali|zyada|zada|aur|bhi|dijiye|dido|le\s?lo|sahi|dhanyavaad|shukriya)\b/gi;
+
+/** Detect the language of the actual text to speak rather than trusting the mic locale. */
+export function detectSpeechLanguage(text: string, preferred?: LangCode): "hi-IN" | "en-IN" {
+  if (/[\u0900-\u097F]/.test(text)) return "hi-IN";
+  const hits = new Set(text.toLowerCase().match(HINGLISH_MARKERS) || []);
+  if (hits.size >= 2) return "hi-IN";
+  if (hits.size === 1 && (preferred === "hi-IN" || preferred === "en-US")) return "hi-IN";
+  return "en-IN";
+}
+
+function voiceLang(voice: SpeechSynthesisVoice): string {
+  return (voice.lang || "").toLowerCase().replace("_", "-");
+}
+
+/** Higher score = better voice for the detected language.
+ *  Natural/Online/Neural > Google > any exact-locale > fallback.
+ *  Offline/local system voices lose whenever a Natural/Google voice exists. */
+function scoreVoice(voice: SpeechSynthesisVoice, lang: "hi-IN" | "en-IN"): number {
+  const vlang = voiceLang(voice);
+  const name = voice.name || "";
+  const natural = /\b(natural|online|neural)\b/i.test(name);
+  const google = /\bgoogle\b/i.test(name);
+  const offlinePenalty = voice.localService && !natural && !google ? -5 : 0;
+
+  if (lang === "hi-IN") {
+    if (vlang === "hi-in") {
+      if (natural) return 100 + (/swara|madhur/i.test(name) ? 2 : 0) + offlinePenalty;
+      if (google || /हिन्दी|hindi/i.test(name)) return 90 + offlinePenalty;
+      return 70 + offlinePenalty;
+    }
+    if (vlang.startsWith("hi")) return 60 + offlinePenalty;
+    if (vlang === "en-in") return 40 + (natural ? 5 : 0) + offlinePenalty;
+    if (vlang.startsWith("en")) return 20 + offlinePenalty;
+    return -10;
+  }
+
+  // English / en-IN: Natural/Neural en-IN -> Google en-IN/GB/US -> any en-IN -> en-US
+  if (vlang === "en-in") {
+    if (natural) return 100 + (/neerja/i.test(name) ? 2 : 0) + offlinePenalty;
+    if (google) return 90 + offlinePenalty;
+    return 60 + offlinePenalty;
+  }
+  if (google && vlang === "en-gb") return 80 + offlinePenalty;
+  if (google && vlang === "en-us") return 78 + offlinePenalty;
+  if (google && vlang.startsWith("en")) return 76 + offlinePenalty;
+  if (vlang === "en-us") return 40 + (natural ? 5 : 0) + offlinePenalty;
+  if (vlang.startsWith("en")) return 20 + offlinePenalty;
+  return -10;
+}
+
+export function pickVoice(
   voices: SpeechSynthesisVoice[],
-  speakLang: LangCode
+  text: string,
+  preferred?: LangCode
 ): SpeechSynthesisVoice | undefined {
-  const target = speakLang.toLowerCase().replace("_", "-");
-  const language = target.slice(0, 2);
-  const exact = voices.find((v) => (v.lang || "").toLowerCase().replace("_", "-") === target);
-  if (exact) return exact;
-  const sameLanguage = voices.filter((v) =>
-    (v.lang || "").toLowerCase().replace("_", "-").startsWith(language)
-  );
-  // Prefer local service voices for instant, offline playback.
-  return (
-    sameLanguage.find((v) => v.localService && /india|^in\b/i.test(v.lang)) ||
-    sameLanguage.find((v) => v.localService) ||
-    sameLanguage[0]
-  );
+  if (!voices.length) return undefined;
+  const lang = detectSpeechLanguage(text, preferred);
+  const prefix = lang.slice(0, 2);
+  return voices
+    .filter((v) => voiceLang(v).startsWith(prefix) || voiceLang(v).startsWith("en"))
+    .sort((a, b) => scoreVoice(b, lang) - scoreVoice(a, lang))[0];
 }
 
 interface Props {
@@ -72,6 +119,9 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
     const synthRef = useRef<any>(null);
     const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
     const speechSeqRef = useRef(0);
+    const speechStartTimerRef = useRef<number | null>(null);
+    const speechResumeTimerRef = useRef<number | null>(null);
+    const voiceWaitTimerRef = useRef<number | null>(null);
     const silenceTimerRef = useRef<number | null>(null);
     const committedRef = useRef("");
     const interimRef = useRef("");
@@ -132,9 +182,19 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
       setListening(false);
     }, [resetTranscript]);
 
+    const clearSpeechTimers = useCallback(() => {
+      for (const timer of [speechStartTimerRef, speechResumeTimerRef, voiceWaitTimerRef]) {
+        if (timer.current !== null) {
+          window.clearTimeout(timer.current);
+          timer.current = null;
+        }
+      }
+    }, []);
+
     const stopSpeaking = useCallback(() => {
-      // Invalidate any utterance waiting on voices, then clear the browser queue.
+      // Invalidate any queued/replay utterance, clear pending timers, then clear the browser queue.
       speechSeqRef.current += 1;
+      clearSpeechTimers();
       const synth = (window as any).speechSynthesis;
       if (synth) {
         try {
@@ -144,7 +204,7 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
         }
       }
       setSpeaking(false);
-    }, []);
+    }, [clearSpeechTimers]);
 
     const autoSendTranscript = useCallback(() => {
       clearSilenceTimer();
@@ -311,7 +371,9 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
         const synth = (window as any).speechSynthesis;
         if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
 
+        clearSpeechTimers();
         const seq = ++speechSeqRef.current;
+        const cancelAt = Date.now();
         // Cancel stale speech only right before starting a new utterance.
         try {
           synth.cancel();
@@ -320,29 +382,53 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
         }
         setSpeaking(false);
 
+        // Detect the language of the actual reply text, not just the selected mic locale.
+        const detected = detectSpeechLanguage(text, speakLang);
+        const finish = () => {
+          if (speechResumeTimerRef.current !== null) {
+            window.clearTimeout(speechResumeTimerRef.current);
+            speechResumeTimerRef.current = null;
+          }
+          if (seq === speechSeqRef.current) setSpeaking(false);
+        };
+
+        // Chromium can clip/stutter the first syllables if speak() runs immediately
+        // after cancel(), so wait ~80ms before starting the new utterance.
         const doSpeak = () => {
           if (seq !== speechSeqRef.current) return;
-          try {
-            const utterance = new SpeechSynthesisUtterance(text);
-            utterance.lang = speakLang;
-            utterance.rate = 1.0;
-            utterance.volume = 1.0;
-            const voice = pickVoice(voicesRef.current, speakLang);
-            if (voice) utterance.voice = voice;
-            utterance.onstart = () => {
-              if (seq === speechSeqRef.current) setSpeaking(true);
-            };
-            utterance.onend = () => {
-              if (seq === speechSeqRef.current) setSpeaking(false);
-            };
-            utterance.onerror = () => {
-              if (seq === speechSeqRef.current) setSpeaking(false);
-            };
-            synthRef.current = synth;
-            synth.speak(utterance);
-          } catch {
-            setSpeaking(false);
-          }
+          const waitMs = Math.max(0, 80 - (Date.now() - cancelAt));
+          speechStartTimerRef.current = window.setTimeout(() => {
+            speechStartTimerRef.current = null;
+            if (seq !== speechSeqRef.current) return;
+            try {
+              const utterance = new SpeechSynthesisUtterance(text);
+              const voice = pickVoice(voicesRef.current, text, speakLang);
+              utterance.lang = voice?.lang || detected;
+              utterance.rate = 0.96;
+              utterance.pitch = 1.0;
+              utterance.volume = 1.0;
+              if (voice) utterance.voice = voice;
+              utterance.onstart = () => {
+                if (seq === speechSeqRef.current) setSpeaking(true);
+              };
+              utterance.onend = finish;
+              utterance.onerror = finish;
+              synthRef.current = synth;
+              synth.speak(utterance);
+              // Chromium occasionally leaves speechSynthesis paused after cancel().
+              speechResumeTimerRef.current = window.setTimeout(() => {
+                speechResumeTimerRef.current = null;
+                if (seq !== speechSeqRef.current) return;
+                try {
+                  if (synth.paused === true) synth.resume();
+                } catch {
+                  /* ignore */
+                }
+              }, 200);
+            } catch {
+              finish();
+            }
+          }, waitMs);
         };
 
         const existing = synth.getVoices?.() || [];
@@ -353,10 +439,12 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
         }
 
         // Voices are loaded asynchronously in Chrome/Edge: wait for voiceschanged
-        // (with a short fallback) so we pick en-IN / hi-IN / en-US reliably.
-        let timer: number | null = null;
+        // (with a short fallback) so Natural/Google en-IN / hi-IN voices are ready.
         const onVoices = () => {
-          if (timer !== null) window.clearTimeout(timer);
+          if (voiceWaitTimerRef.current !== null) {
+            window.clearTimeout(voiceWaitTimerRef.current);
+            voiceWaitTimerRef.current = null;
+          }
           try {
             synth.removeEventListener?.("voiceschanged", onVoices);
           } catch {
@@ -371,9 +459,9 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
         } catch {
           /* ignore */
         }
-        timer = window.setTimeout(onVoices, 350);
+        voiceWaitTimerRef.current = window.setTimeout(onVoices, 350);
       },
-      [voiceSupported]
+      [voiceSupported, clearSpeechTimers]
     );
 
     useImperativeHandle(ref, () => ({

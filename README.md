@@ -189,6 +189,14 @@ $resp = Invoke-RestMethod -Method Post -Uri "https://twiggy-genie-j4c4.onrender.
 $token = $resp.token
 ```
 
+Or with `curl` (returns `{"token": "<JWT>"}` — pass it as `Authorization: Bearer <token>`):
+
+```bash
+curl -X POST "https://twiggy-genie-j4c4.onrender.com/api/eval/token" \
+  -H "Content-Type: application/json" \
+  -d '{"diet":"veg","allergens":["peanut"],"city":"Bengaluru","budget":500}'
+```
+
 That one token works on both `/api/*` and `/mcp`. For local development use `http://127.0.0.1:8000/mcp`.
 
 ### Cursor (`.cursor/mcp.json`)

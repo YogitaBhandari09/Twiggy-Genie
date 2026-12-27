@@ -3,33 +3,32 @@
  * Pure frontend helper: no network calls, no LLM tokens, no side effects.
  * The full reply always stays in the chat bubble.
  */
-const MAX_CHARS = 140;
-const MAX_WORDS = 20;
+const MAX_CHARS = 180;
 
-function wordCount(text: string): number {
-  return text.split(/\s+/).filter(Boolean).length;
+function ensureTerminal(text: string): string {
+  const clean = text.trim();
+  if (!clean) return "";
+  return /[.!?]$/.test(clean) ? clean : `${clean}.`;
 }
 
+/** Cap cleanly at MAX_CHARS on a full sentence or word boundary (never mid-word). */
 function clamp(text: string): string {
   const clean = text.replace(/\s+/g, " ").trim();
-  if (clean.length <= MAX_CHARS && wordCount(clean) <= MAX_WORDS && /[.!?]$/.test(clean)) {
-    return clean;
+  if (clean.length <= MAX_CHARS) return ensureTerminal(clean);
+
+  const windowText = clean.slice(0, MAX_CHARS);
+  const sentenceBoundary = Math.max(
+    windowText.lastIndexOf(". "),
+    windowText.lastIndexOf("! "),
+    windowText.lastIndexOf("? ")
+  );
+  if (sentenceBoundary >= Math.floor(MAX_CHARS * 0.55)) {
+    return ensureTerminal(windowText.slice(0, sentenceBoundary + 1).trim());
   }
 
-  const words = clean.split(/\s+/).filter(Boolean);
-  const kept: string[] = [];
-  let length = 0;
-  for (const word of words) {
-    const next = length + (kept.length ? 1 : 0) + word.length;
-    if (kept.length >= MAX_WORDS || next > MAX_CHARS) break;
-    kept.push(word);
-    length = next;
-  }
-
-  if (kept.length === 0) return clean.slice(0, MAX_CHARS).trim();
-  let result = kept.join(" ").replace(/[,;:\s]+$/, "");
-  if (!/[.!?]$/.test(result)) result += ".";
-  return result;
+  const lastSpace = windowText.lastIndexOf(" ");
+  const cut = lastSpace > Math.floor(MAX_CHARS * 0.5) ? windowText.slice(0, lastSpace) : windowText;
+  return ensureTerminal(cut.replace(/[,;:\s]+$/, ""));
 }
 
 export function toSpokenSummary(markdownText: string): string {
@@ -40,16 +39,17 @@ export function toSpokenSummary(markdownText: string): string {
     .replace(/\[([^\]]+)\]\([^)]*\)/g, "$1")
     .replace(/https?:\/\/\S+|www\.\S+/gi, " ")
     .replace(/<\/?untrusted_restaurant_data>/gi, " ")
-    .replace(/`([^`]*)`/g, "$1")
-    .replace(/^\s*#{1,6}\s+/gm, "")
-    .replace(/^\s*>\s?/gm, "")
-    .replace(/^\s*(?:[-*+•◦]|\d+[.)])\s+/gm, "")
-    .replace(/\*\*|__|~~|`/g, "")
-    .replace(/\*/g, "")
-    .replace(/\([^)]*\)/g, " ")
     .replace(/\b(?:R\d{3}|D\d{4}|(?:conf|grp|ord|usr|u|m|s)_[A-Za-z0-9_-]+)\b/g, " ")
-    .replace(/\s*[—–]{1,}\s*/g, ", ")
-    .replace(/[|[\]{}<>\/?]/g, " ")
+    // Speech-friendly conversions before markdown/punctuation stripping.
+    .replace(/₹\s?(\d[\d,]*(?:\.\d+)?)/g, (_m, n: string) => `${n.replace(/,/g, "")} rupees`)
+    .replace(/~\s?(\d+)\s?(?:mins?|minutes?)\b/gi, "about $1 minutes")
+    .replace(/(\d+(?:\.\d+)?)\s*\/\s*(\d+)\b/g, "$1 out of $2")
+    .replace(/\b(\d+)\s?(?:mins?|minutes?)\b/gi, "$1 minutes")
+    .replace(/\b(\d+)\s?(?:hrs?|hours?)\b/gi, "$1 hours")
+    .replace(/[`*_~#>]/g, " ")
+    // Strip bullets and list numbers (inline or line-start) without touching decimals like 4.5.
+    .replace(/(^|[\s.;:])(?:[-*+•◦]|\d{1,2}[.)])(?=\s+[A-Za-z*])/g, "$1")
+    .replace(/[—–\-()|/]/g, " ")
     .replace(/\s+at\s+(?=[,.;]|$)/gi, " ")
     .replace(/\b(at|for|with|of|in|to|from|by)\s*(?=[,.;:]|$)/gi, "")
     .replace(/[,;]\s*[,;]+/g, ",")
@@ -59,7 +59,7 @@ export function toSpokenSummary(markdownText: string): string {
 
   if (!cleaned) return "";
 
-  // Split on sentence-ending punctuation followed by whitespace, so decimals
+  // Split on sentence-ending punctuation followed by whitespace so decimals
   // like "4.5" stay inside their sentence.
   const sentences = cleaned
     .replace(/([.!?])\s+/g, "$1\n")
@@ -70,7 +70,7 @@ export function toSpokenSummary(markdownText: string): string {
   let chosen = "";
   for (const sentence of sentences.slice(0, 2)) {
     const candidate = chosen ? `${chosen} ${sentence}` : sentence;
-    if (wordCount(candidate) <= MAX_WORDS && candidate.length <= MAX_CHARS) {
+    if (candidate.length <= MAX_CHARS) {
       chosen = candidate;
     } else if (!chosen) {
       chosen = clamp(sentence);

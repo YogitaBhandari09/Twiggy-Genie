@@ -105,11 +105,54 @@ function diversifyRecommendations(recs: RecommendedDish[]): RecommendedDish[] {
   return chosen;
 }
 
+/** Insert safe visual breaks in replies where the model ran list items or a
+ *  trailing follow-up question together on one line (also fixes cached replies). */
+function normalizeMessageText(text: string): string {
+  return text
+    .replace(/\r\n?/g, "\n")
+    .replace(/([^\s\n])[ \t]+(?=\d{1,2}\.\s+[A-Za-z*])/g, "$1\n")
+    .replace(
+      /([^\s\n])[ \t]+((?:Would you like|Would you also like|Kya main|Kya aap|Shall I|Do you want|Want me to)\b)/gi,
+      "$1\n$2"
+    );
+}
+
+type MessageBlock =
+  | { kind: "text"; lines: string[] }
+  | { kind: "list"; items: Array<{ marker: string; text: string }> };
+
+function parseMessageBlocks(text: string): MessageBlock[] {
+  const blocks: MessageBlock[] = [];
+  let current: MessageBlock | null = null;
+  for (const raw of normalizeMessageText(text).split("\n")) {
+    const line = raw.trim();
+    if (!line) {
+      current = null; // blank line = clean vertical paragraph gap
+      continue;
+    }
+    const listMatch = line.match(/^(\d{1,2}[.)]|[-*•])\s+(.*)$/);
+    if (listMatch) {
+      if (current?.kind === "list") {
+        current.items.push({ marker: listMatch[1], text: listMatch[2] });
+      } else {
+        current = { kind: "list", items: [{ marker: listMatch[1], text: listMatch[2] }] };
+        blocks.push(current);
+      }
+    } else if (current?.kind === "text") {
+      current.lines.push(line);
+    } else {
+      current = { kind: "text", lines: [line] };
+      blocks.push(current);
+    }
+  }
+  return blocks;
+}
+
+/** Renders assistant markdown with safe React elements only (no innerHTML). */
 function SimpleMarkdown({ text }: { text: string }) {
-  const lines = text.split("\n");
-  const renderBold = (line: string) =>
-    line.split(/(\*\*.*?\*\*)/g).map((part, idx) =>
-      part.startsWith("**") && part.endsWith("**") ? (
+  const renderInline = (line: string) =>
+    line.split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
+      part.startsWith("**") && part.endsWith("**") && part.length > 4 ? (
         <strong key={idx} className="font-semibold text-stone-900">
           {part.slice(2, -2)}
         </strong>
@@ -118,20 +161,30 @@ function SimpleMarkdown({ text }: { text: string }) {
       )
     );
 
+  const blocks = parseMessageBlocks(text);
   return (
-    <div className="space-y-1 text-sm leading-relaxed">
-      {lines.map((line, i) => {
-        if (line.trim().startsWith("- ") || line.trim().startsWith("* ")) {
-          return (
-            <div key={i} className="flex gap-2 pl-2">
-              <span className="text-orange-500">•</span>
-              <span>{renderBold(line.trim().slice(2))}</span>
-            </div>
-          );
-        }
-        if (!line.trim()) return <div key={i} className="h-1" />;
-        return <p key={i}>{renderBold(line)}</p>;
-      })}
+    <div className="space-y-2 text-sm leading-relaxed">
+      {blocks.map((block, i) =>
+        block.kind === "list" ? (
+          <ul key={i} className="space-y-1.5">
+            {block.items.map((item, j) => {
+              const bullet = /^[-*•]$/.test(item.marker);
+              return (
+                <li key={j} className="chat-list-row">
+                  <span className="mt-0.5 min-w-[1.1rem] shrink-0 text-xs font-semibold text-orange-600">
+                    {bullet ? "•" : item.marker}
+                  </span>
+                  <span className="min-w-0 flex-1 break-words">{renderInline(item.text)}</span>
+                </li>
+              );
+            })}
+          </ul>
+        ) : (
+          <p key={i} className="whitespace-pre-line break-words">
+            {renderInline(block.lines.join("\n"))}
+          </p>
+        )
+      )}
     </div>
   );
 }
@@ -819,7 +872,7 @@ export default function App() {
                 <div key={msg.id} className={`flex flex-col ${align}`}>
                   {msg.role === "assistant" && <ToolTrace items={msg.traces} />}
                   <div
-                    className={`max-w-[85%] rounded-2xl px-4 py-2.5 ${bubble}`}
+                    className={`max-w-[92%] rounded-2xl px-3.5 py-2 sm:max-w-[85%] ${bubble}`}
                     role="log"
                     aria-live="polite"
                     aria-label={msg.role === "user" ? "User message" : "Assistant message"}
