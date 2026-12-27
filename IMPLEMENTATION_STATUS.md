@@ -30,16 +30,26 @@
 - [x] Owner leaving cancels whole group + clears all items
 - [x] All 21 group/weather tests pass
 
-## Phase 3: Smart Time & Weather Recommendations (Bonus 2) (IN PROGRESS)
-- [ ] Add Open-Meteo zero-key fallback (`api.open-meteo.com/v1/forecast`) using city lat/lng
-- [ ] Weather cache per city (10–15 min TTL); never call per chat message
-- [ ] Graceful fallback if weather fails/times out
-- [ ] Recommendation factors: time of day, city, weather, diet, allergens, budget, cuisine, spice, rating, ETA, open status
-- [ ] Safety: filter ALL recommendations through DB guardrails first; never let Gemini invent restaurants/dishes/prices/ratings/ETA
-- [ ] "Recommended for you" section with real catalogue data cards + SVG visuals
-- [ ] Tests: zero-key fallback, cache behavior, graceful failure
+## Phase 3: Smart Time & Weather Recommendations (Bonus 2) (DONE)
+- [x] Open-Meteo zero-key fallback (`api.open-meteo.com/v1/forecast`) using city lat/lng
+- [x] OpenWeather when key set; Open-Meteo fallback otherwise
+- [x] Weather cache per city (15 min TTL); never called per chat message
+- [x] Graceful fallback if weather fails/times out
+- [x] Recommendation factors: time of day, city, weather, diet, allergens, budget, cuisine, spice, rating, ETA, open status
+- [x] Safety: filter ALL recommendations through DB guardrails first
+- [x] `/api/recommendations` endpoint returns real catalogue dish cards
+- [x] Weather wired into greeting + agent system prompt with lat/lng
+- [x] Tests: zero-key fallback, cache behavior, graceful failure
 
-## Phase 4: Voice Ordering + Hinglish (Bonus 3) (PENDING)
+## Phase 4: Voice Ordering + Hinglish (Bonus 3) (DONE)
+- [x] Browser-native `SpeechRecognition`/`webkitSpeechRecognition` + `speechSynthesis`
+- [x] English, Hindi (`hi-IN`), Hinglish (`en-US`) via language selector
+- [x] Mic button with listening animation; STT into editable input box
+- [x] TTS playback on assistant replies (dynamic `hi-IN` vs `en-IN` voice)
+- [x] Mic permission error handling; browser compatibility detection; graceful disable
+- [x] Voice NEVER auto-places order — STT to editable input, user presses Send
+- [x] No raw audio storage
+
 ## Phase 5: Premium Dashboard Redesign (PENDING)
 ## Phase 6: Performance & Gemini Quota Optimization (PENDING)
 ## Phase 7: Practical Industry-Level Extras (PENDING)
@@ -48,4 +58,4 @@
 ## Phase 10: Docs (README.md, ARCHITECTURE.md, IMPLEMENTATION_STATUS.md) (PENDING)
 
 ---
-Last updated: Phase 2 complete, Phase 3 in progress
+Last updated: Phase 4 complete, Phase 5 next

@@ -11,6 +11,7 @@ import { CartSidebar } from "./components/CartSidebar";
 import { GroupPanel } from "./components/GroupPanel";
 import { ProfileBar } from "./components/ProfileBar";
 import { ToolTrace } from "./components/ToolTrace";
+import VoiceControl, { LANG_OPTIONS } from "./components/VoiceControl";
 import type {
   CartState,
   ChatMessage,
@@ -79,6 +80,8 @@ export default function App() {
   const [openRestaurants, setOpenRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
+  const voiceRef = useRef<any>(null);
+  const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN" | "en-US">("en-IN");
 
   const initSession = async (nextProfile: EvalProfile) => {
     setInitializing(true);
@@ -234,6 +237,10 @@ export default function App() {
             )
           );
           void fetchCart(token).then(setCart);
+          // Speak the assistant reply in the selected language
+          if (event.message && voiceRef.current) {
+            voiceRef.current.speak(event.message, voiceLang);
+          }
         } else if (event.type === "error") {
           setMessages((prev) =>
             prev.map((m) =>
@@ -347,16 +354,43 @@ export default function App() {
             }}
             className="flex gap-2 border-t border-stone-200 p-3"
           >
-            <input
-              ref={inputRef}
-              type="text"
-              value={input}
-              onChange={(e) => setInput(e.target.value)}
-              disabled={initializing || sending || !token}
-              placeholder="Ask in English or Hinglish... (e.g., spicy veg under ₹300)"
-              className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500"
-              aria-label="Chat input"
-            />
+            <div className="flex-1 flex items-center gap-2">
+              <input
+                ref={inputRef}
+                type="text"
+                value={input}
+                onChange={(e) => setInput(e.target.value)}
+                disabled={initializing || sending || !token}
+                placeholder="Ask in English or Hinglish... (e.g., spicy veg under ₹300)"
+                className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500"
+                aria-label="Chat input"
+              />
+              <VoiceControl
+                ref={voiceRef}
+                onResult={(text) => {
+                  setInput(text);
+                  inputRef.current?.focus();
+                }}
+                disabled={initializing || sending || !token}
+                lang={voiceLang}
+              />
+            </div>
+            <div className="flex items-center gap-2">
+              <label className="text-[10px] text-stone-500 flex items-center gap-1">
+                <span>Voice:</span>
+                <select
+                  value={voiceLang}
+                  onChange={(e) => setVoiceLang(e.target.value as "en-IN" | "hi-IN" | "en-US")}
+                  className="rounded-md border border-stone-300 bg-white px-1.5 py-1 text-[10px] outline-none"
+                >
+                  {LANG_OPTIONS.map((o) => (
+                    <option key={o.value} value={o.value}>
+                      {o.label}
+                    </option>
+                  ))}
+                </select>
+              </label>
+            </div>
             <button
               type="submit"
               disabled={initializing || sending || !token || !input.trim()}
