@@ -50,7 +50,21 @@
 - [x] Voice NEVER auto-places order — STT to editable input, user presses Send
 - [x] No raw audio storage
 
-## Phase 5: Premium Dashboard Redesign (PENDING)
+## Phase 5: Premium Dashboard Redesign (DONE)
+- [x] Warm orange/saffron primary, clean white/cream surfaces, consistent spacing
+- [x] Header: brand, city/location, diet badge, allergen badges, budget, live weather pill
+- [x] No raw "Hey Eval User ..." greetings — warm, human greeting from backend
+- [x] Main: Genie AI assistant, empty state + quick prompt chips
+- [x] Streaming replies with rich inline restaurant/dish cards + one-click Add to Cart
+- [x] Collapsible MCP tool-call trace pills
+- [x] Modern chat composer with mic button, language selector (English/Hinglish/Hindi), speaker toggle, `/` shortcut
+- [x] Right sidebar tabs: Live Cart, Group Order, Order Tracking
+- [x] Live Cart: dish cards, qty +/-/remove, unit price, subtotal, fees, taxes, total, ETA
+- [x] Order Tracking: visual stepper PLACED→ACCEPTED→PREPARING→OUT_FOR_DELIVERY→DELIVERED
+- [x] Mobile/tablet responsive, no horizontal overflow
+- [x] "Recommended for you" section with real catalogue data + SVG food visuals
+- [x] Design system in index.css (skeletons, scrollbar, animations)
+
 ## Phase 6: Performance & Gemini Quota Optimization (PENDING)
 ## Phase 7: Practical Industry-Level Extras (PENDING)
 ## Phase 8: Adversarial Security Audit, Hidden-Test Hardening & Evals (PENDING)
@@ -58,4 +72,4 @@
 ## Phase 10: Docs (README.md, ARCHITECTURE.md, IMPLEMENTATION_STATUS.md) (PENDING)
 
 ---
-Last updated: Phase 4 complete, Phase 5 next
+Last updated: Phase 5 complete, Phase 6 next

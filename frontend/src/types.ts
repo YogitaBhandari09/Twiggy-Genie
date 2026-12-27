@@ -127,3 +127,17 @@ export interface GreetingResponse {
   weather: WeatherContext | null;
   greeting: string;
 }
+
+export interface RecommendedDish {
+  dish_id: string;
+  name: string;
+  restaurant_name: string;
+  cuisine?: string;
+  price: number;
+  rating: number;
+  spice_level?: number;
+  veg_type?: string;
+  jain_friendly?: boolean;
+  allergens?: string[];
+  eta_minutes?: number;
+}

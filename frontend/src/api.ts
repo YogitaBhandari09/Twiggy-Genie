@@ -4,6 +4,7 @@ import type {
   GroupCartState,
   GreetingResponse,
   OrderState,
+  RecommendedDish,
   SSEEvent,
 } from "./types";
 
@@ -221,4 +222,12 @@ export async function placeGroupOrder(token: string, groupId: string, confirmati
   });
   if (!res.ok) throw new Error(`Place group order failed (HTTP ${res.status})`);
   return await res.json();
+}
+
+export async function fetchRecommendations(token: string): Promise<RecommendedDish[]> {
+  const res = await fetch(`${API_BASE}/api/recommendations`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return (await res.json()) as RecommendedDish[];
 }
