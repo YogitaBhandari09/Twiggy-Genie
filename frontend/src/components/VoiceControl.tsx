@@ -19,9 +19,28 @@ const LANG_OPTIONS: Array<{ value: LangCode; label: string }> = [
 const SILENCE_DEBOUNCE_MS = 1700;
 
 interface VoiceRef {
-  speak: (text: string, lang?: LangCode) => void;
+  speak: (text: string, lang?: LangCode, force?: boolean) => void;
   stop: () => void;
   cancelPending: () => void;
+}
+
+function pickVoice(
+  voices: SpeechSynthesisVoice[],
+  speakLang: LangCode
+): SpeechSynthesisVoice | undefined {
+  const target = speakLang.toLowerCase().replace("_", "-");
+  const language = target.slice(0, 2);
+  const exact = voices.find((v) => (v.lang || "").toLowerCase().replace("_", "-") === target);
+  if (exact) return exact;
+  const sameLanguage = voices.filter((v) =>
+    (v.lang || "").toLowerCase().replace("_", "-").startsWith(language)
+  );
+  // Prefer local service voices for instant, offline playback.
+  return (
+    sameLanguage.find((v) => v.localService && /india|^in\b/i.test(v.lang)) ||
+    sameLanguage.find((v) => v.localService) ||
+    sameLanguage[0]
+  );
 }
 
 interface Props {
@@ -51,6 +70,8 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
 
     const recognitionRef = useRef<any>(null);
     const synthRef = useRef<any>(null);
+    const voicesRef = useRef<SpeechSynthesisVoice[]>([]);
+    const speechSeqRef = useRef(0);
     const silenceTimerRef = useRef<number | null>(null);
     const committedRef = useRef("");
     const interimRef = useRef("");
@@ -112,7 +133,8 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
     }, [resetTranscript]);
 
     const stopSpeaking = useCallback(() => {
-      // Always cancel the browser queue, not just the last utterance we created.
+      // Invalidate any utterance waiting on voices, then clear the browser queue.
+      speechSeqRef.current += 1;
       const synth = (window as any).speechSynthesis;
       if (synth) {
         try {
@@ -143,16 +165,39 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
       onResultRef.current(text, true);
     }, [clearSilenceTimer]);
 
-    // Detect Web Speech API availability
+    // Detect Web Speech API availability + warm up the TTS voice list
     useEffect(() => {
       const SpeechRecognition =
         (window as any).SpeechRecognition ||
         (window as any).webkitSpeechRecognition;
       setSupported(!!SpeechRecognition);
-      setVoiceSupported(!!(window as any).speechSynthesis);
+      const synth = (window as any).speechSynthesis;
+      setVoiceSupported(!!synth);
       if (!SpeechRecognition) {
         setError("Voice not supported in this browser — typing still works.");
       }
+      if (!synth) return;
+      const loadVoices = () => {
+        try {
+          const list = synth.getVoices?.() || [];
+          if (list.length) voicesRef.current = list;
+        } catch {
+          /* ignore */
+        }
+      };
+      loadVoices();
+      try {
+        synth.addEventListener?.("voiceschanged", loadVoices);
+      } catch {
+        /* older browsers may not support this event */
+      }
+      return () => {
+        try {
+          synth.removeEventListener?.("voiceschanged", loadVoices);
+        } catch {
+          /* ignore */
+        }
+      };
     }, []);
 
     // Cleanup on unmount: stop listening, clear the debounce timer and cancel speech.
@@ -259,39 +304,81 @@ const VoiceControl = forwardRef<VoiceRef, Props>(
       autoSendTranscript,
     ]);
 
-    // Text-to-speech: only called imperatively by the parent on completed voice turns.
+    // Text-to-speech: called only on completed voice turns or explicit Replay.
     const speakText = useCallback(
-      (text: string, speakLang: LangCode) => {
-        if (!voiceSupported || !voiceOutputEnabledRef.current || !text) return;
+      (text: string, speakLang: LangCode, force = false) => {
+        if (!voiceSupported || (!force && !voiceOutputEnabledRef.current) || !text) return;
         const synth = (window as any).speechSynthesis;
-        if (!synth) return;
-        synth.cancel();
+        if (!synth || typeof SpeechSynthesisUtterance === "undefined") return;
+
+        const seq = ++speechSeqRef.current;
+        // Cancel stale speech only right before starting a new utterance.
+        try {
+          synth.cancel();
+        } catch {
+          /* ignore */
+        }
         setSpeaking(false);
 
-        const utterance = new SpeechSynthesisUtterance(text);
-        utterance.lang = speakLang;
-        utterance.rate = 1.0;
-        utterance.volume = 1.0;
-        const voices = synth.getVoices() || [];
-        const exact = voices.find(
-          (v: any) => v.lang && v.lang.toLowerCase() === speakLang.toLowerCase()
-        );
-        const prefix = voices.find(
-          (v: any) => v.lang && v.lang.toLowerCase().startsWith(speakLang.slice(0, 2).toLowerCase())
-        );
-        if (exact || prefix) utterance.voice = exact || prefix;
-        utterance.onstart = () => setSpeaking(true);
-        utterance.onend = () => setSpeaking(false);
-        utterance.onerror = () => setSpeaking(false);
-        synthRef.current = synth;
-        synth.speak(utterance);
+        const doSpeak = () => {
+          if (seq !== speechSeqRef.current) return;
+          try {
+            const utterance = new SpeechSynthesisUtterance(text);
+            utterance.lang = speakLang;
+            utterance.rate = 1.0;
+            utterance.volume = 1.0;
+            const voice = pickVoice(voicesRef.current, speakLang);
+            if (voice) utterance.voice = voice;
+            utterance.onstart = () => {
+              if (seq === speechSeqRef.current) setSpeaking(true);
+            };
+            utterance.onend = () => {
+              if (seq === speechSeqRef.current) setSpeaking(false);
+            };
+            utterance.onerror = () => {
+              if (seq === speechSeqRef.current) setSpeaking(false);
+            };
+            synthRef.current = synth;
+            synth.speak(utterance);
+          } catch {
+            setSpeaking(false);
+          }
+        };
+
+        const existing = synth.getVoices?.() || [];
+        if (existing.length) {
+          voicesRef.current = existing;
+          doSpeak();
+          return;
+        }
+
+        // Voices are loaded asynchronously in Chrome/Edge: wait for voiceschanged
+        // (with a short fallback) so we pick en-IN / hi-IN / en-US reliably.
+        let timer: number | null = null;
+        const onVoices = () => {
+          if (timer !== null) window.clearTimeout(timer);
+          try {
+            synth.removeEventListener?.("voiceschanged", onVoices);
+          } catch {
+            /* ignore */
+          }
+          const loaded = synth.getVoices?.() || [];
+          if (loaded.length) voicesRef.current = loaded;
+          doSpeak();
+        };
+        try {
+          synth.addEventListener?.("voiceschanged", onVoices);
+        } catch {
+          /* ignore */
+        }
+        timer = window.setTimeout(onVoices, 350);
       },
       [voiceSupported]
     );
 
     useImperativeHandle(ref, () => ({
-      speak: (text: string, speakLang?: LangCode) => {
-        speakText(text, speakLang ?? lang);
+      speak: (text: string, speakLang?: LangCode, force?: boolean) => {
+        speakText(text, speakLang ?? lang, force);
       },
       stop: stopSpeaking,
       cancelPending,

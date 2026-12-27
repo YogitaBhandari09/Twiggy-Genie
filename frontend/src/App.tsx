@@ -22,6 +22,12 @@ import { ProfileBar } from "./components/ProfileBar";
 import { ToolTrace } from "./components/ToolTrace";
 import VoiceControl from "./components/VoiceControl";
 import type { VoiceRef } from "./components/VoiceControl";
+import {
+  LANGUAGE_TO_VOICE,
+  naturalGreeting,
+  scrubInternalIdentity,
+  type LanguagePreference,
+} from "./greeting";
 import { toSpokenSummary } from "./voiceSummary";
 import type {
   CartState,
@@ -127,8 +133,10 @@ export default function App() {
   const voiceRef = useRef<VoiceRef | null>(null);
   const toastTimer = useRef<number | null>(null);
   const lastOrderStatusRef = useRef<{ id: string; status: string } | null>(null);
-  const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN" | "en-US">("en-IN");
+  const lastSpokenMessageIdRef = useRef<string | null>(null);
+  const [language, setLanguage] = useState<LanguagePreference>("English");
   const [voiceOutputEnabled, setVoiceOutputEnabled] = useState(true);
+  const voiceLang = LANGUAGE_TO_VOICE[language];
 
   const showToast = useCallback((message: string, kind: ToastKind = "info") => {
     setToast({ id: Date.now(), message, kind });
@@ -154,6 +162,7 @@ export default function App() {
     setRecsLoaded(false);
     setRecommendations([]);
     lastOrderStatusRef.current = null;
+    lastSpokenMessageIdRef.current = null;
     const newSession = `web_${Date.now()}`;
     setSessionId(newSession);
 
@@ -167,7 +176,7 @@ export default function App() {
         {
           id: "greeting",
           role: "assistant",
-          text: g.greeting,
+          text: naturalGreeting(g, language),
           traces: [],
         },
       ]);
@@ -337,6 +346,7 @@ export default function App() {
 
     // Never allow two spoken replies to overlap between turns.
     voiceRef.current?.stop();
+    lastSpokenMessageIdRef.current = null;
 
     const userMsgId = `u_${Date.now()}`;
     const assistantMsgId = `a_${Date.now()}`;
@@ -413,8 +423,15 @@ export default function App() {
           );
           void fetchCart(token).then(setCart);
           // Only voice-initiated turns speak, and only once the reply is complete.
-          // Typed turns stay 100% silent; the chat keeps the full elaborated text.
-          if (initiatedByVoice && voiceOutputEnabled && event.message && voiceRef.current) {
+          // lastSpokenMessageIdRef guards against StrictMode / re-render double-speaking.
+          if (
+            initiatedByVoice &&
+            voiceOutputEnabled &&
+            event.message &&
+            voiceRef.current &&
+            lastSpokenMessageIdRef.current !== assistantMsgId
+          ) {
+            lastSpokenMessageIdRef.current = assistantMsgId;
             const summary = toSpokenSummary(event.message);
             if (summary) voiceRef.current.speak(summary, voiceLang);
           }
@@ -522,6 +539,10 @@ export default function App() {
         : "border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50"
     }`;
 
+  const lastAssistantId = [...messages]
+    .reverse()
+    .find((m) => m.role === "assistant" && m.text && !m.isError)?.id;
+
   const toastClass =
     toast?.kind === "error"
       ? "border-red-200 bg-red-50 text-red-800"
@@ -538,6 +559,13 @@ export default function App() {
           loading={initializing}
           onApply={initSession}
           weather={greeting?.weather ?? null}
+          language={language}
+          onLanguageChange={setLanguage}
+          voiceOutputEnabled={voiceOutputEnabled}
+          onToggleVoiceOutput={() => {
+            setVoiceOutputEnabled((enabled) => !enabled);
+            voiceRef.current?.stop();
+          }}
         />
       </header>
 
@@ -643,19 +671,18 @@ export default function App() {
                 Veg only
               </label>
             </div>
-            <div className="flex gap-2 overflow-x-auto py-1 scrollbar-hide">
+            <div className="grid grid-cols-1 gap-3 py-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
               {recsLoading || !recsLoaded ? (
-                <div className="flex gap-2">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="dish-card">
-                      <div className="dish-card-img">
-                        <div className="skeleton w-full h-full rounded-full" />
-                      </div>
-                      <div className="skeleton-title"></div>
-                      <div className="skeleton-text w-1/2 mt-1"></div>
+                [1, 2, 3, 4].map((i) => (
+                  <div key={i} className="dish-card flex h-full flex-col">
+                    <div className="dish-card-img">
+                      <div className="skeleton h-full w-full rounded-xl" />
                     </div>
-                  ))}
-                </div>
+                    <div className="skeleton-title mt-2.5"></div>
+                    <div className="skeleton-text mt-1 w-1/2"></div>
+                    <div className="skeleton mt-auto h-7 w-full rounded-lg"></div>
+                  </div>
+                ))
               ) : recommendations.length === 0 ? (
                 <p className="text-xs text-stone-400">
                   No matching dishes right now{hasActiveFilters ? " — try clearing filters." : "."}
@@ -702,6 +729,14 @@ export default function App() {
                   ? "border border-red-200 bg-red-50 text-red-800"
                   : "bg-stone-100 text-stone-800";
               const align = msg.role === "user" ? "items-end" : "items-start";
+              const visibleText =
+                msg.id === "greeting"
+                  ? naturalGreeting(greeting, language)
+                  : msg.role === "assistant"
+                  ? scrubInternalIdentity(msg.text)
+                  : msg.text;
+              const canReplay =
+                msg.role === "assistant" && msg.id === lastAssistantId && !msg.isError && !!visibleText;
               return (
                 <div key={msg.id} className={`flex flex-col ${align}`}>
                   {msg.role === "assistant" && <ToolTrace items={msg.traces} />}
@@ -712,9 +747,9 @@ export default function App() {
                     aria-label={msg.role === "user" ? "User message" : "Assistant message"}
                   >
                     {msg.role === "user" ? (
-                      <p className="text-sm">{msg.text}</p>
-                    ) : msg.text ? (
-                      <SimpleMarkdown text={msg.text} />
+                      <p className="text-sm">{visibleText}</p>
+                    ) : visibleText ? (
+                      <SimpleMarkdown text={visibleText} />
                     ) : (
                       <span className="text-xs text-stone-400">Thinking via MCP tools...</span>
                     )}
@@ -736,6 +771,25 @@ export default function App() {
                         No, cancel
                       </button>
                     </div>
+                  )}
+                  {canReplay && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        const summary = toSpokenSummary(visibleText);
+                        if (summary) voiceRef.current?.speak(summary, voiceLang, true);
+                      }}
+                      aria-label="Replay last reply"
+                      title="Replay spoken summary"
+                      className="mt-1 inline-flex items-center gap-1 self-start rounded-full px-1.5 py-0.5 text-[10px] font-medium text-stone-400 hover:bg-stone-100 hover:text-orange-600"
+                    >
+                      <svg className="h-3 w-3" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
+                        <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5" />
+                        <path d="M15.54 8.46a5 5 0 0 1 0 7.07" />
+                        <path d="M19.07 4.93a10 10 0 0 1 0 14.14" />
+                      </svg>
+                      Replay
+                    </button>
                   )}
                   {msg.totalLatencyMs !== undefined && (
                     <span className="mt-1 px-1 text-[10px] text-stone-400">
@@ -805,27 +859,6 @@ export default function App() {
                   voiceRef.current?.stop();
                 }}
               />
-            </div>
-            <div className="flex items-center gap-2">
-              <label className="text-[10px] text-stone-500 flex items-center gap-1">
-                <span>Voice:</span>
-                <select
-                  value={voiceLang}
-                  onChange={(e) => setVoiceLang(e.target.value as "en-IN" | "hi-IN" | "en-US")}
-                  className="rounded-md border border-stone-300 bg-white px-1.5 py-1 text-[10px] outline-none"
-                  aria-label="Voice language"
-                >
-                  {[
-                    { value: "en-IN" as const, label: "English" },
-                    { value: "hi-IN" as const, label: "Hindi" },
-                    { value: "en-US" as const, label: "Hinglish" },
-                  ].map((o) => (
-                    <option key={o.value} value={o.value}>
-                      {o.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
             </div>
             <button
               type="submit"
