@@ -1,3 +1,5 @@
+from typing import Any
+
 from fastapi import APIRouter, Depends, HTTPException
 from fastapi.responses import StreamingResponse
 from fastapi.security import HTTPAuthorizationCredentials, HTTPBearer
@@ -46,7 +48,7 @@ class ResetChatRequest(BaseModel):
 
 
 @router.get("/greeting")
-def get_greeting(current_user: User = Depends(get_current_user)) -> dict[str, str]:
+def get_greeting(current_user: User = Depends(get_current_user)) -> dict[str, Any]:
     window, hint = get_time_of_day_context()
     weather = get_weather_context(current_user.city)
     weather_part = f" It's {weather['description']} and {weather['temperature_c']}°C in {current_user.city} — {weather['hint']}" if weather else ""
