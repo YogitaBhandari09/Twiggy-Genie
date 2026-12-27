@@ -60,7 +60,7 @@ function cuisineKey(raw?: string): CuisineKey {
 
 function CuisineIcon({ cuisine }: { cuisine: CuisineKey }) {
   const common = {
-    className: "h-14 w-14 drop-shadow-sm",
+    className: "h-11 w-11 drop-shadow-sm",
     viewBox: "0 0 48 48",
     fill: "none",
     "aria-hidden": true as const,
@@ -180,19 +180,19 @@ export function DishCard({ dish, onAdd, adding, added, isFavorite, onToggleFavor
   const disabled = adding || busyLocally || addedLocally;
 
   return (
-    <article className="dish-card group">
-      <div className={`relative flex h-28 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br ${theme.gradient}`}>
-        <div className="absolute -right-6 -top-6 h-24 w-24 rounded-full bg-white/10" />
-        <div className="absolute -bottom-8 -left-4 h-20 w-20 rounded-full bg-black/5" />
+    <article className="dish-card group w-56 shrink-0">
+      <div className={`relative flex h-20 items-center justify-center overflow-hidden rounded-lg bg-gradient-to-br ${theme.gradient}`}>
+        <div className="absolute -right-6 -top-6 h-20 w-20 rounded-full bg-white/10" />
+        <div className="absolute -bottom-8 -left-4 h-16 w-16 rounded-full bg-black/5" />
         <CuisineIcon cuisine={key} />
-        <span className="absolute bottom-1.5 left-2 rounded-full bg-white/85 px-2 py-0.5 text-[10px] font-semibold text-stone-700 shadow-sm">
+        <span className="absolute bottom-1 left-1.5 rounded-full bg-white/85 px-1.5 py-0.5 text-[9px] font-semibold text-stone-700 shadow-sm">
           {theme.label}
         </span>
         {onToggleFavorite && (
           <button
             type="button"
             onClick={() => onToggleFavorite(dish.dish_id)}
-            className={`absolute right-2 top-2 flex h-6 w-6 items-center justify-center rounded-full text-xs leading-none shadow-sm ${
+            className={`absolute right-1.5 top-1.5 flex h-5 w-5 items-center justify-center rounded-full text-[10px] leading-none shadow-sm ${
               isFavorite ? "bg-amber-100 text-amber-700" : "bg-white/85 text-stone-500 hover:text-amber-600"
             }`}
             aria-label={isFavorite ? `Remove ${dish.name} from favorites` : `Save ${dish.name} to favorites`}
@@ -203,27 +203,25 @@ export function DishCard({ dish, onAdd, adding, added, isFavorite, onToggleFavor
         )}
       </div>
 
-      <div className="flex flex-1 flex-col gap-1.5 pt-2.5">
-        <div className="flex items-start justify-between gap-2">
-          <h3 className="line-clamp-2 min-w-0 flex-1 text-sm font-semibold leading-snug text-stone-900" title={dish.name}>
+      <div className="flex flex-1 flex-col gap-1 pt-2">
+        <div className="flex items-start justify-between gap-1.5">
+          <h3 className="line-clamp-2 min-w-0 flex-1 text-[13px] font-semibold leading-tight text-stone-900" title={dish.name}>
             {dish.name}
           </h3>
           <span className="shrink-0 text-base font-bold text-orange-700">₹{dish.price}</span>
         </div>
-        <p className="truncate text-xs font-medium text-stone-600" title={dish.restaurant_name}>
+        <p className="truncate text-[11px] font-medium text-stone-600" title={dish.restaurant_name}>
           {dish.restaurant_name}
         </p>
-        <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-stone-500">
+        <div className="flex items-center gap-1.5 text-[10px] text-stone-500">
           {dish.rating > 0 && (
-            <span className="inline-flex items-center gap-0.5 font-semibold text-amber-700">
-              ★ {Number(dish.rating).toFixed(1)}
-            </span>
+            <span className="font-semibold text-amber-700">★ {Number(dish.rating).toFixed(1)}</span>
           )}
           {dish.eta_minutes !== undefined && <span>· ~{dish.eta_minutes} min</span>}
         </div>
         <div className="flex flex-wrap gap-1">
           {badges.map((b, i) => (
-            <span key={i} className={`rounded-full px-1.5 py-0.5 text-[10px] font-medium ${b.className}`}>
+            <span key={i} className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${b.className}`}>
               {b.label}
             </span>
           ))}

@@ -50,8 +50,8 @@ export function ProfileBar({
   };
 
   return (
-    <div className="border-b border-stone-200 bg-white">
-      <div className="mx-auto flex max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-2.5">
+    <div className="border-b border-orange-100 bg-white shadow-sm">
+      <div className="mx-auto flex min-h-[64px] max-w-6xl flex-wrap items-center justify-between gap-2 px-4 py-3.5">
         <div className="flex flex-wrap items-center gap-2 text-sm">
           <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-orange-500 font-bold text-white">
             T
@@ -80,7 +80,7 @@ export function ProfileBar({
           onClick={() => setOpen((v) => !v)}
           aria-expanded={open}
           aria-label="Open profile and settings"
-          className="inline-flex items-center gap-1.5 rounded-lg border border-stone-300 px-2.5 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50/70 px-3 py-1.5 text-xs font-semibold text-orange-800 shadow-sm transition hover:border-orange-400 hover:bg-orange-100"
         >
           <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" aria-hidden="true">
             <circle cx="12" cy="12" r="3" />

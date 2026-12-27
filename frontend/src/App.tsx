@@ -67,6 +67,44 @@ const SIDEBAR_TABS: Array<{ id: SidebarTab; label: string }> = [
   { id: "orders", label: "Orders" },
 ];
 
+/** Round-robin across restaurants (preferring unseen cuisines) so the default
+ *  unfiltered row never shows several identical Chinese cards side by side. */
+function diversifyRecommendations(recs: RecommendedDish[]): RecommendedDish[] {
+  if (recs.length <= 1) return recs;
+  const byRestaurant = new Map<string, RecommendedDish[]>();
+  for (const d of recs) {
+    const key = d.restaurant_name || d.restaurant_id || d.dish_id;
+    const list = byRestaurant.get(key) ?? [];
+    list.push(d);
+    byRestaurant.set(key, list);
+  }
+  const pools = [...byRestaurant.values()];
+  const chosen: RecommendedDish[] = [];
+  const used = new Set<string>();
+  const seenCuisines = new Set<string>();
+
+  while (chosen.length < recs.length) {
+    let addedThisRound = false;
+    for (const pool of pools) {
+      if (chosen.length >= recs.length) break;
+      const first = pool.find((d) => !used.has(d.dish_id));
+      if (!first) continue;
+      const pick =
+        pool.find(
+          (d) =>
+            !used.has(d.dish_id) &&
+            !seenCuisines.has((d.cuisine || "").toLowerCase())
+        ) ?? first;
+      used.add(pick.dish_id);
+      chosen.push(pick);
+      seenCuisines.add((pick.cuisine || "").toLowerCase());
+      addedThisRound = true;
+    }
+    if (!addedThisRound) break;
+  }
+  return chosen;
+}
+
 function SimpleMarkdown({ text }: { text: string }) {
   const lines = text.split("\n");
   const renderBold = (line: string) =>
@@ -113,6 +151,7 @@ export default function App() {
   const [recommendations, setRecommendations] = useState<RecommendedDish[]>([]);
   const [recsLoaded, setRecsLoaded] = useState(false);
   const [recsLoading, setRecsLoading] = useState(false);
+  const [recsCollapsed, setRecsCollapsed] = useState(false);
   const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
   const [openRestaurants, setOpenRestaurants] = useState<Array<{ id: string; name: string; is_open: boolean }>>([]);
   const [sidebarTab, setSidebarTab] = useState<SidebarTab>("cart");
@@ -532,6 +571,12 @@ export default function App() {
     [favorites]
   );
 
+  // Only interleave in the default unfiltered view; explicit filters keep the server order.
+  const visibleRecommendations = useMemo(
+    () => (hasActiveFilters ? recommendations : diversifyRecommendations(recommendations)),
+    [hasActiveFilters, recommendations]
+  );
+
   const tabClass = (tab: SidebarTab) =>
     `flex-1 py-2 text-[11px] font-medium transition border-b-2 ${
       sidebarTab === tab
@@ -590,27 +635,58 @@ export default function App() {
         </div>
       )}
 
-      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 lg:flex-row">
-        {/* Chat column */}
-        <section className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-          {/* Recommended for you */}
-          <div className="border-b border-stone-100 bg-white/80 backdrop-blur sticky top-0 px-4 pt-3 pb-2 z-10">
+      <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-3 p-3 lg:h-[calc(100vh-64px)] lg:min-h-0 lg:flex-row lg:p-4">
+        {/* Chat column: hero hierarchy above the fold */}
+        <section className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-2xl border border-orange-200 bg-white shadow-md">
+          <div className="h-1 w-full shrink-0 bg-gradient-to-r from-orange-500 via-amber-400 to-rose-400" />
+          {/* Crisp chat header */}
+          <div className="flex shrink-0 items-center justify-between gap-2 border-b border-orange-100 bg-gradient-to-r from-orange-50/80 to-white px-4 py-2">
+            <div className="flex items-center gap-2">
+              <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-orange-500 text-sm font-bold text-white shadow-sm">
+                ✦
+              </span>
+              <div>
+                <h2 className="text-sm font-bold leading-tight text-stone-900">Genie AI Assistant</h2>
+                <p className="text-[11px] leading-tight text-stone-500">
+                  Ask in English, Hinglish, or tap the mic
+                </p>
+              </div>
+            </div>
+            <span className="hidden rounded-full bg-orange-100 px-2 py-0.5 text-[10px] font-semibold text-orange-700 sm:inline-flex">
+              MCP-powered
+            </span>
+          </div>
+
+          {/* Recommended for you — one compact horizontal row */}
+          <div className="shrink-0 border-b border-orange-100 bg-stone-50/60 px-4 pt-2 pb-2">
             <div className="flex items-center justify-between gap-2">
               <h3 className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
-                <span className="text-orange-500">*</span> Recommended for you
+                <span className="text-orange-500">✦</span> Recommended for you
               </h3>
-              {hasActiveFilters && (
+              <div className="flex items-center gap-1.5">
+                {hasActiveFilters && (
+                  <button
+                    type="button"
+                    onClick={clearFilters}
+                    className="rounded-md px-1.5 py-0.5 text-[10px] text-orange-600 hover:bg-orange-50"
+                  >
+                    Clear filters
+                  </button>
+                )}
                 <button
                   type="button"
-                  onClick={clearFilters}
-                  className="rounded-md px-1.5 py-0.5 text-[10px] text-orange-600 hover:bg-orange-50"
+                  onClick={() => setRecsCollapsed((v) => !v)}
+                  aria-expanded={!recsCollapsed}
+                  className="rounded-md border border-stone-200 bg-white px-2 py-0.5 text-[10px] font-medium text-stone-600 transition hover:border-orange-300 hover:text-orange-700"
                 >
-                  Clear filters
+                  {recsCollapsed ? "Show" : "Hide"}
                 </button>
-              )}
+              </div>
             </div>
-            {/* Advanced discovery filters */}
-            <div className="flex flex-wrap items-center gap-1.5 py-1.5" role="group" aria-label="Filter recommendations">
+            {!recsCollapsed && (
+              <>
+            {/* Advanced discovery filters — one compact row */}
+            <div className="flex flex-nowrap items-center gap-1.5 overflow-x-auto py-1.5" role="group" aria-label="Filter recommendations">
               <input
                 type="text"
                 value={cuisineFilter}
@@ -671,24 +747,24 @@ export default function App() {
                 Veg only
               </label>
             </div>
-            <div className="grid grid-cols-1 gap-3 py-2 sm:grid-cols-2 lg:grid-cols-3 xl:grid-cols-4">
+            <div className="flex flex-nowrap gap-3 overflow-x-auto pb-2">
               {recsLoading || !recsLoaded ? (
-                [1, 2, 3, 4].map((i) => (
-                  <div key={i} className="dish-card flex h-full flex-col">
+                [1, 2, 3, 4, 5].map((i) => (
+                  <div key={i} className="dish-card flex w-56 shrink-0 flex-col">
                     <div className="dish-card-img">
-                      <div className="skeleton h-full w-full rounded-xl" />
+                      <div className="skeleton h-full w-full rounded-lg" />
                     </div>
-                    <div className="skeleton-title mt-2.5"></div>
+                    <div className="skeleton-title mt-2"></div>
                     <div className="skeleton-text mt-1 w-1/2"></div>
                     <div className="skeleton mt-auto h-7 w-full rounded-lg"></div>
                   </div>
                 ))
-              ) : recommendations.length === 0 ? (
-                <p className="text-xs text-stone-400">
+              ) : visibleRecommendations.length === 0 ? (
+                <p className="py-2 text-xs text-stone-400">
                   No matching dishes right now{hasActiveFilters ? " — try clearing filters." : "."}
                 </p>
               ) : (
-                recommendations.map((d) => (
+                visibleRecommendations.map((d) => (
                   <DishCard
                     key={d.dish_id}
                     dish={{
@@ -711,10 +787,12 @@ export default function App() {
                 ))
               )}
             </div>
+              </>
+            )}
           </div>
 
           {/* Streaming Chat */}
-          <div className="flex-1 space-y-4 overflow-y-auto p-4">
+          <div className="min-h-0 flex-1 space-y-3 overflow-y-auto p-4">
             {initializing && (
               <div className="flex flex-col items-center justify-center py-10 text-stone-400">
                 <div className="animate-pulse rounded-full h-8 w-8 bg-stone-200 mb-2" />
@@ -825,7 +903,7 @@ export default function App() {
               e.preventDefault();
               void sendMessage(input);
             }}
-            className="flex gap-2 border-t border-stone-200 p-3"
+            className="flex shrink-0 gap-2 border-t border-orange-100 bg-orange-50/30 p-3"
           >
             <div className="flex-1 flex items-center gap-2">
               <input
@@ -838,7 +916,7 @@ export default function App() {
                 }}
                 disabled={initializing || sending || !token}
                 placeholder="Ask in English or Hinglish... (e.g., spicy veg under ₹300)"
-                className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500"
+                className="flex-1 rounded-xl border border-orange-200 bg-white px-3.5 py-2.5 text-sm shadow-sm outline-none focus:border-orange-500 focus:ring-2 focus:ring-orange-100"
                 aria-label="Chat input"
               />
               <VoiceControl
@@ -872,7 +950,7 @@ export default function App() {
         </section>
 
         {/* Right sidebar: Cart / Group / Tracking / Orders */}
-        <div className="lg:w-72 lg:shrink-0 flex flex-col gap-4">
+        <div className="flex flex-col gap-3 lg:min-h-0 lg:w-72 lg:shrink-0 lg:overflow-y-auto">
           <div className="flex gap-1 border-b border-stone-200 pb-1" role="tablist" aria-label="Order panels">
             {SIDEBAR_TABS.map((tab) => (
               <button

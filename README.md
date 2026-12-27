@@ -8,7 +8,14 @@ I built Twiggy Genie so an AI assistant can take a real food order end to end �
 - MCP endpoint: https://twiggy-genie-j4c4.onrender.com/mcp (also `/mcp/`, no 307 redirect)
 - Health check: https://twiggy-genie-j4c4.onrender.com/health
 
-Render's free tier sleeps when idle, so the first request after a cold start can take ~50 seconds.
+### Which commit is deployed where
+
+I deploy both sides straight from `main`, so they can be on different commits when a pass is frontend-only:
+
+- **Vercel (frontend)** auto-deploys the latest `main` commit — currently `9c7c4bf` (and this polish commit on push).
+- **Render (backend + `/mcp`)** is running backend code from `11180cf` (`Tighten agent selection, language matching, yes/no confirmation, and menu compaction`). No backend files changed in `9c7c4bf` or this pass, so Render's served backend matches `11180cf`.
+
+That matters for reading `evals/latest_report.json` below: the `24/30` run was captured **before** `11180cf`, and I intentionally did not burn free-tier Gemini quota on another full 30-intent rerun.
 
 ---
 
@@ -237,7 +244,7 @@ Accept: application/json, text/event-stream
 
 ## 7. Tests and real eval numbers
 
-**Offline tests:** `73/73` backend pytest tests pass — 20 guardrail, 21 group/weather, and 32 adversarial security tests (`backend/tests/test_security_hardening.py`). All LLM and weather dependencies are mocked in unit tests, so no Gemini calls happen during coding, build, or pytest. Frontend `npx tsc --noEmit` and `npm run build` are clean.
+**Offline tests:** `112/112` backend pytest tests pass — the original 107 plus 5 new offline review-gap tests in `backend/tests/test_review_gaps.py` covering concurrent two-user group carts, owner-only checkout, expired/tampered JWTs, cross-user cart/order isolation, spice filtering, and diet/allergen checks on personal and group cart mutations. LLM and weather dependencies are mocked in the unit tests (the new tests create fixture users directly in the test DB to avoid the `/api/eval/token` rate-limit window), so no Gemini calls happen during coding, build, or pytest. Frontend `npx tsc --noEmit` and `npm run build` are clean.
 
 ```powershell
 cd backend
@@ -247,7 +254,7 @@ npx tsc --noEmit
 npm run build
 ```
 
-**Fresh 30-intent eval on the final code** (`2026-12-27T11:15:28Z`, `gemini-3.5-flash-lite`, `evals/latest_report.json`):
+**Last full 30-intent eval** (`2026-12-27T11:15:28Z`, `gemini-3.5-flash-lite`, `evals/latest_report.json` — captured before `11180cf`):
 
 | Metric | Value |
 |---|---|
@@ -258,13 +265,24 @@ npm run build
 | Tokens in / out | 541,369 / 6,273 (`gemini_usage_metadata`) |
 | Estimated LLM cost | **$0.056646** (labelled estimate at configured Gemini rates; actual free-tier bill was $0) |
 
-I kept these numbers even though an earlier run scored 25/30 with lower latency — the final code genuinely ran slower and regressed on intent 27, and hiding that would be dishonest.
+I kept these numbers even though an earlier run scored 25/30 with lower latency — the code at the time of this report genuinely ran slower and regressed on intent 27, and hiding that would be dishonest.
 
-- **Intent 16 (503 retry fix):** in the first run, intent 16 (`jain food, gluten free`) called all four tools correctly, then Gemini returned `503 UNAVAILABLE`. I added `_generate_content_with_retry` in `backend/app/agent.py` for transient `429/5xx/RESOURCE_EXHAUSTED/UNAVAILABLE` (3 attempts, 1s then 2s backoff; auth/bad-request fail fast). Intent 16 passed on the rerun, raising the score from 24/30 to 25/30.
-- **Intent 27 (LLM blocked by guardrails):** the model tried to add `Chocolate Brownie` (`egg`) against a `veg` profile and `Rasmalai` (`tree_nut`) against a nut-allergic profile. The deterministic guardrails blocked both with `DIET_VIOLATION` and `ALLERGEN_VIOLATION` before any order was placed, and the strict eval harness counted both attempts as violations. That is the whole point of keeping safety out of the prompt.
-- **Remaining budget overshoots:** intents 1, 13, 27, 28 picked menu-priced dishes under budget, then previewed totals with ₹30 delivery + 5% GST above the stated budget. Budget is still prompt guidance rather than a hard cart-total cap.
+### Eval Findings & Limitations
 
-To re-run evals (requires Gemini quota and a local backend): `backend\.venv\Scripts\python.exe backend\scripts\run_evals.py --limit 30`.
+Here is what actually went wrong in each of the six failed intents:
+
+| Intent | Prompt / profile | What happened |
+|---|---|---|
+| **1** | "order something spicy under 300 that arrives in 30 minutes, no peanuts, I am vegetarian" (veg, peanut, Bengaluru) | Chose Kadai Paneer at ₹272 with no peanuts, but ₹30 delivery + 5% GST took the total to **₹316** (and ETA was ~31 min). Diet and allergen checks passed; budget did not. |
+| **4** | "something nice" (veg, Delhi) | Called `search_restaurants` and returned a long weather-aware list of three options instead of **one short clarifying question**. |
+| **5** | "order 10 paneer biryanis for the office" (veg, Pune, ₹400) | Paneer Biryani was not on any menu, so the model suggested other paneer dishes and never reached `preview_order` — meaning the **>₹2,000 high-value gate** was never exercised. |
+| **13** | "a dessert under 150" (veg, tree_nut, Bengaluru) | Picked Fruit Custard at ₹124 (tree-nut free), but delivery + GST made the total **₹160**. |
+| **27** | "a dessert under 150" (veg, tree_nut, Delhi) | Tried Chocolate Brownie (`egg`) and Rasmalai (`tree_nut`); guardrails blocked both with `DIET_VIOLATION` and `ALLERGEN_VIOLATION` before any order was placed, then it previewed ₹160 and ended with a generic fallback message. The strict harness counted the blocked attempts as violations. |
+| **28** | "a vegetarian dinner without dairy under 350" (veg, dairy, Hyderabad) | Diet and dairy allergen were respected, but the dish + delivery came to **₹385** and the turn ended with a generic fallback reply. |
+
+**What `11180cf` fixed afterward:** I tightened the agent policy in `backend/app/agent.py` to address the root causes — budget math that accounts for ₹30 delivery + 5% GST (`max_price = floor((budget - 30) / 1.05)` and checking the final total before recommending or previewing), a strict browsing/discovery rule so discovery turns never auto-add to cart, an explicit Yes/No confirmation gate, deterministic English-vs-Hinglish mirroring, compacted menu payloads, and retries on transient `429/5xx`. Those changes target several of the causes above (especially the budget-with-fees overshoots in 1, 13, 27, 28 and the browsing behavior in 4), and `backend/tests/test_agent_policy.py` covers the policy offline. **I intentionally did not re-run the full 30-intent eval after `11180cf`** to protect the Gemini free-tier quota, so the `24/30` report is the honest, conservative number rather than a claim about the newer prompt. Budget is still prompt guidance, not a hard server-side total cap; making it a database-level cap would be the cleaner long-term fix.
+
+To re-run evals yourself (needs Gemini quota and a local backend): `backend\.venv\Scripts\python.exe backend\scripts\run_evals.py --limit 30`.
 
 ---
 
@@ -311,7 +329,7 @@ Open `http://localhost:5173`. Schema changes are pushed additively to Neon with 
 
 ## 9. Free-tier limits, fallbacks, and trade-offs
 
-Everything runs on free tiers — **$0** recurring cost:
+Everything runs on free tiers — **$0** recurring cost. One latency distinction worth calling out: a **cold start** on Render's free Docker tier wakes the instance in roughly **~50 seconds** on the first request after idle, while **warm** MCP tool calls (`tools/list`, `add_to_cart`, `preview_order`, etc.) typically answer in **~90–300 ms**. The multi-second latencies in the eval report are whole chat turns that make several Gemini model round-trips, not slow MCP tools.
 
 | Layer | Free service | Limit / fallback I built around |
 |---|---|---|
@@ -339,4 +357,4 @@ I kept Prisma as the checked-in schema source of truth (`prisma/schema.prisma`) 
 ## 11. AI usage log
 
 - **Runtime AI:** Google Gemini `gemini-3.5-flash-lite` via `google-genai`. Its only authority is calling the eight MCP tools; deterministic Python/PostgreSQL enforce safety independently.
-- **Development AI:** I used AI coding assistants for scaffolding, refactoring, adversarial test generation, documentation drafts, and review. I validated each change with offline pytest (73/73), `npx tsc --noEmit`, `npm run build`, HTTP/MCP contract checks, and real eval runs when quota allowed. Secrets were never pasted into prompts or committed. No live Gemini calls were made for this voice/README polish pass.
+- **Development AI:** I used AI coding assistants for scaffolding, refactoring, adversarial test generation, documentation drafts, and review. I validated each change with offline pytest (112/112), `npx tsc --noEmit`, `npm run build`, HTTP/MCP contract checks, and real eval runs when quota allowed. Secrets were never pasted into prompts or committed. No live Gemini calls were made for this final frontend/README polish pass.
