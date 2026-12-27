@@ -379,7 +379,13 @@ export default function App() {
                   break;
                 }
               }
-              return { ...m, traces: updated };
+              const showConfirmButtons =
+                event.tool === "preview_order" && !event.is_error
+                  ? true
+                  : event.tool === "place_order"
+                  ? false
+                  : m.showConfirmButtons;
+              return { ...m, traces: updated, showConfirmButtons };
             })
           );
         } else if (event.type === "token") {
@@ -392,6 +398,11 @@ export default function App() {
           setCart(event.cart);
         } else if (event.type === "order_updated") {
           setOrder(event.order);
+          setMessages((prev) =>
+            prev.map((m) =>
+              m.id === assistantMsgId ? { ...m, showConfirmButtons: false } : m
+            )
+          );
         } else if (event.type === "done") {
           setMessages((prev) =>
             prev.map((m) =>
@@ -708,6 +719,24 @@ export default function App() {
                       <span className="text-xs text-stone-400">Thinking via MCP tools...</span>
                     )}
                   </div>
+                  {msg.role === "assistant" && msg.showConfirmButtons && !sending && (
+                    <div className="mt-1.5 flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => void sendMessage("Yes, place the order")}
+                        className="rounded-full bg-orange-500 px-3 py-1 text-xs font-semibold text-white hover:bg-orange-600"
+                      >
+                        Yes, place order
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => void sendMessage("No, don't place it")}
+                        className="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs font-medium text-stone-700 hover:bg-stone-100"
+                      >
+                        No, cancel
+                      </button>
+                    </div>
+                  )}
                   {msg.totalLatencyMs !== undefined && (
                     <span className="mt-1 px-1 text-[10px] text-stone-400">
                       {(msg.totalLatencyMs / 1000).toFixed(1)}s · {msg.traces.length} tool call

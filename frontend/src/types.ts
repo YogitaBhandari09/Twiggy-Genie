@@ -23,6 +23,7 @@ export interface ChatMessage {
   traces: ToolTraceItem[];
   isError?: boolean;
   totalLatencyMs?: number;
+  showConfirmButtons?: boolean;
 }
 
 export interface CartItem {
