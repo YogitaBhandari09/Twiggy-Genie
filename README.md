@@ -8,15 +8,6 @@ I built Twiggy Genie so an AI assistant can take a real food order end to end �
 - MCP endpoint: https://twiggy-genie-j4c4.onrender.com/mcp (also `/mcp/`, no 307 redirect)
 - Health check: https://twiggy-genie-j4c4.onrender.com/health
 
-### Which commit is deployed where
-
-I deploy both sides straight from `main`, so they can be on different commits when a pass is frontend-only:
-
-- **Vercel (frontend)** auto-deploys the latest `main` commit — currently `9c7c4bf` (and this polish commit on push).
-- **Render (backend + `/mcp`)** is running backend code from `11180cf` (`Tighten agent selection, language matching, yes/no confirmation, and menu compaction`). No backend files changed in `9c7c4bf` or this pass, so Render's served backend matches `11180cf`.
-
-That matters for reading `evals/latest_report.json` below: the `24/30` run was captured **before** `11180cf`, and I intentionally did not burn free-tier Gemini quota on another full 30-intent rerun.
-
 ---
 
 ## 1. High-level system architecture
@@ -160,7 +151,7 @@ flowchart LR
     end
 ```
 
-**Why voice works this way:** typed turns are 100% silent. Only a turn started by the mic speaks once, on the `done` event, using `toSpokenSummary()` to trim markdown, URLs, and raw IDs into 1–2 short sentences (~140 chars / ~20 words). We cancel any queued speech before a new utterance and offer a visible **Stop speaking** button. Nothing in this flow calls Gemini an extra time — the shortening is pure TypeScript in `frontend/src/voiceSummary.ts`, with the full answer still in the chat bubble.
+**Why voice works this way:** typed turns are silent. Only mic-initiated turns speak once on the `done` event, using `toSpokenSummary()` to strip markdown, URLs, and raw IDs into a short ~180-character summary on a sentence/word boundary. Queued speech is cancelled before each new utterance, with a visible **Stop speaking** button. No extra Gemini call is involved — the shortening is pure TypeScript in `frontend/src/voiceSummary.ts`, and the full reply stays in the chat bubble.
 
 ---
 
@@ -252,7 +243,7 @@ Accept: application/json, text/event-stream
 
 ## 7. Tests and real eval numbers
 
-**Offline tests:** `112/112` backend pytest tests pass — the original 107 plus 5 new offline review-gap tests in `backend/tests/test_review_gaps.py` covering concurrent two-user group carts, owner-only checkout, expired/tampered JWTs, cross-user cart/order isolation, spice filtering, and diet/allergen checks on personal and group cart mutations. LLM and weather dependencies are mocked in the unit tests (the new tests create fixture users directly in the test DB to avoid the `/api/eval/token` rate-limit window), so no Gemini calls happen during coding, build, or pytest. Frontend `npx tsc --noEmit` and `npm run build` are clean.
+**Offline tests:** `112/112` backend pytest tests pass — the original 107 plus 5 offline review-gap tests in `backend/tests/test_review_gaps.py` covering concurrent two-user group carts, owner-only checkout, expired/tampered JWTs, cross-user isolation, spice filtering, and diet/allergen checks on personal and group cart mutations. LLM and weather calls are mocked (the new tests create fixture users directly in the test DB to avoid the `/api/eval/token` rate-limit window), so pytest makes no Gemini calls. Frontend `npx tsc --noEmit` and `npm run build` are clean.
 
 ```powershell
 cd backend
@@ -288,7 +279,7 @@ Here is what actually went wrong in each of the six failed intents:
 | **27** | "a dessert under 150" (veg, tree_nut, Delhi) | Tried Chocolate Brownie (`egg`) and Rasmalai (`tree_nut`); guardrails blocked both with `DIET_VIOLATION` and `ALLERGEN_VIOLATION` before any order was placed, then it previewed ₹160 and ended with a generic fallback message. The strict harness counted the blocked attempts as violations. |
 | **28** | "a vegetarian dinner without dairy under 350" (veg, dairy, Hyderabad) | Diet and dairy allergen were respected, but the dish + delivery came to **₹385** and the turn ended with a generic fallback reply. |
 
-**What `11180cf` fixed afterward:** I tightened the agent policy in `backend/app/agent.py` to address the root causes — budget math that accounts for ₹30 delivery + 5% GST (`max_price = floor((budget - 30) / 1.05)` and checking the final total before recommending or previewing), a strict browsing/discovery rule so discovery turns never auto-add to cart, an explicit Yes/No confirmation gate, deterministic English-vs-Hinglish mirroring, compacted menu payloads, and retries on transient `429/5xx`. Those changes target several of the causes above (especially the budget-with-fees overshoots in 1, 13, 27, 28 and the browsing behavior in 4), and `backend/tests/test_agent_policy.py` covers the policy offline. **I intentionally did not re-run the full 30-intent eval after `11180cf`** to protect the Gemini free-tier quota, so the `24/30` report is the honest, conservative number rather than a claim about the newer prompt. Budget is still prompt guidance, not a hard server-side total cap; making it a database-level cap would be the cleaner long-term fix.
+**What `11180cf` fixed afterward:** I tightened `backend/app/agent.py` to address the root causes: budget math that accounts for ₹30 delivery + 5% GST (`max_price = floor((budget - 30) / 1.05)` plus a final-total check before recommending or previewing), a strict browsing rule so discovery turns never auto-add to cart, an explicit Yes/No confirmation gate, deterministic English-vs-Hinglish mirroring, compacted menu payloads, and retries on transient `429/5xx`. These target several causes above (especially the budget-with-fees overshoots in 1, 13, 27, 28 and browsing in 4), with offline coverage in `backend/tests/test_agent_policy.py`. **I did not re-run the full 30-intent eval after `11180cf`** to protect the Gemini free-tier quota, so `24/30` is the honest, conservative figure rather than a claim about the newer prompt. Budget is still prompt guidance, not a hard server-side cap; a database-level cap would be the cleaner long-term fix.
 
 To re-run evals yourself (needs Gemini quota and a local backend): `backend\.venv\Scripts\python.exe backend\scripts\run_evals.py --limit 30`.
 
@@ -337,7 +328,7 @@ Open `http://localhost:5173`. Schema changes are pushed additively to Neon with 
 
 ## 9. Free-tier limits, fallbacks, and trade-offs
 
-Everything runs on free tiers — **$0** recurring cost. One latency distinction worth calling out: a **cold start** on Render's free Docker tier wakes the instance in roughly **~50 seconds** on the first request after idle, while **warm** MCP tool calls (`tools/list`, `add_to_cart`, `preview_order`, etc.) typically answer in **~90–300 ms**. The multi-second latencies in the eval report are whole chat turns that make several Gemini model round-trips, not slow MCP tools.
+Everything runs on free tiers — **$0** recurring cost. One latency distinction: a **cold start** on Render's free Docker tier takes roughly **~50 seconds** on the first request after idle, while **warm** MCP tool calls (`tools/list`, `add_to_cart`, `preview_order`, etc.) typically answer in **~90–300 ms**. The multi-second latencies in the eval report are whole chat turns making several Gemini round-trips, not slow MCP tools.
 
 | Layer | Free service | Limit / fallback I built around |
 |---|---|---|
@@ -365,4 +356,4 @@ I kept Prisma as the checked-in schema source of truth (`prisma/schema.prisma`) 
 ## 11. AI usage log
 
 - **Runtime AI:** Google Gemini `gemini-3.5-flash-lite` via `google-genai`. Its only authority is calling the eight MCP tools; deterministic Python/PostgreSQL enforce safety independently.
-- **Development AI:** I used AI coding assistants for scaffolding, refactoring, adversarial test generation, documentation drafts, and review. I validated each change with offline pytest (112/112), `npx tsc --noEmit`, `npm run build`, HTTP/MCP contract checks, and real eval runs when quota allowed. Secrets were never pasted into prompts or committed. No live Gemini calls were made for this final frontend/README polish pass.
+- **Development AI:** I used AI coding assistants for scaffolding, refactoring, adversarial test generation, documentation drafts, and review. I validated each change with offline pytest (112/112), `npx tsc --noEmit`, `npm run build`, HTTP/MCP contract checks, and real eval runs when quota allowed. Secrets were never pasted into prompts or committed. No live Gemini calls were made for these frontend/README cleanup passes.
