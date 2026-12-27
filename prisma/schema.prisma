@@ -31,6 +31,13 @@ enum OrderStatus {
   CANCELLED
 }
 
+enum GroupOrderStatus {
+  OPEN
+  PLACED
+  CANCELLED
+  EXPIRED
+}
+
 model User {
   id            String   @id @default(cuid())
   email         String   @unique
@@ -49,6 +56,9 @@ model User {
   carts         Cart[]
   confirmations OrderConfirmation[]
   orders        Order[]
+  groupOrders   GroupOrder[] @relation("GroupOrderOwner")
+  participants  GroupParticipant[]
+  groupCartItems GroupCartItem[] @relation("GroupCartItemUser")
 
   @@index([isEvalUser])
   @@map("users")
@@ -106,6 +116,7 @@ model Restaurant {
   dishes Dish[]
   carts  Cart[]
   orders Order[]
+  groupOrders GroupOrder[] @relation("GroupOrderRestaurant")
 
   @@index([city, isOpen, rating])
   @@index([cuisine])
@@ -130,6 +141,7 @@ model Dish {
   restaurant Restaurant  @relation(fields: [restaurantId], references: [id], onDelete: Cascade)
   cartItems  CartItem[]
   orderItems OrderItem[]
+  groupCartItems GroupCartItem[] @relation("GroupCartItems")
 
   @@index([restaurantId, vegType, price])
   @@index([jainFriendly])
@@ -252,3 +264,57 @@ model OrderEvent {
   @@index([orderId, createdAt])
   @@map("order_events")
 }
+
+// Group ordering: multi-user shared cart before a single owner places the order
+model GroupOrder {
+  id          String            @id @default(cuid()) // Public token like grp_<hex>, exposed in share links
+  ownerId     String          @map("owner_id")
+  restaurantId String         @map("restaurant_id")
+  status      GroupOrderStatus @default(OPEN) @map("status")
+  expiresAt   DateTime        @map("expires_at") // 2-hour TTL
+  createdAt   DateTime        @default(now()) @map("created_at")
+  updatedAt   DateTime        @updatedAt @map("updated_at")
+
+  owner        User        @relation("GroupOrderOwner", fields: [ownerId], references: [id], onDelete: Cascade)
+  restaurant   Restaurant  @relation("GroupOrderRestaurant", fields: [restaurantId], references: [id], onDelete: Cascade)
+  participants GroupParticipant[]
+  cartItems    GroupCartItem[]
+
+  @@index([ownerId])
+  @@index([status, expiresAt])
+  @@map("group_orders")
+}
+
+model GroupParticipant {
+  id        String   @id @default(cuid())
+  groupId   String   @map("group_id")
+  userId    String   @map("user_id")
+  displayName String? @map("display_name")
+  joinedAt  DateTime @default(now()) @map("joined_at")
+
+  group    GroupOrder @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user     User       @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId])
+  @@index([groupId])
+  @@map("group_participants")
+}
+
+model GroupCartItem {
+  id          String   @id @default(cuid())
+  groupId     String   @map("group_id")
+  userId      String   @map("user_id")
+  dishId      String   @map("dish_id")
+  quantity    Int      @default(1)
+  unitPrice   Int      @map("unit_price") // Snapshot of dish.price at add time
+
+  group       GroupOrder @relation(fields: [groupId], references: [id], onDelete: Cascade)
+  user        User       @relation("GroupCartItemUser", fields: [userId], references: [id], onDelete: Cascade)
+  dish        Dish       @relation("GroupCartItems", fields: [dishId], references: [id], onDelete: Cascade)
+
+  @@unique([groupId, userId, dishId])
+  @@index([groupId])
+  @@map("group_cart_items")
+}
+
+// Also add group_orders relation to Restaurant

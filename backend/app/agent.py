@@ -11,6 +11,7 @@ from google.genai import errors as genai_errors
 from google.genai import types
 
 from app.config import settings
+from app.context import get_weather_context
 
 MAX_TOOL_STEPS = 8
 MAX_HISTORY_MESSAGES = 24
@@ -73,10 +74,14 @@ def get_time_of_day_context(now_utc: datetime | None = None) -> tuple[str, str]:
 def build_system_prompt(user_profile: dict[str, Any]) -> str:
     window, hint = get_time_of_day_context()
     allergens = ", ".join(user_profile.get("allergens") or []) or "none"
+    city = user_profile.get("city", "Bengaluru")
+    weather = get_weather_context(city)
+    weather_line = f"- Weather in {city}: {weather['description']}, {weather['temperature_c']}°C — {weather['hint']}" if weather else f"- Weather in {city}: not available (time-of-day only)"
     return f"""You are **Genie**, Twiggy's friendly, sharp AI food-ordering assistant.
 
 ## Current Context
 - Local meal window (IST): **{window}** ({hint})
+{weather_line}
 - Authenticated user profile:
   - Name: {user_profile.get("name", "User")}
   - City: {user_profile.get("city", "Bengaluru")}

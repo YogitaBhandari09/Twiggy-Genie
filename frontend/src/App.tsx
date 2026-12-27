@@ -1,9 +1,23 @@
-import { useEffect, useRef, useState } from "react";
-import { fetchCart, fetchEvalToken, fetchGreeting, fetchOrder, streamChat } from "./api";
+import { useCallback, useEffect, useRef, useState } from "react";
+import {
+  fetchCart,
+  fetchEvalToken,
+  fetchGreeting,
+  fetchOrder,
+  streamChat,
+} from "./api";
 import { CartSidebar } from "./components/CartSidebar";
+import { GroupPanel } from "./components/GroupPanel";
 import { ProfileBar } from "./components/ProfileBar";
 import { ToolTrace } from "./components/ToolTrace";
-import type { CartState, ChatMessage, EvalProfile, OrderState, ToolTraceItem } from "./types";
+import type {
+  CartState,
+  ChatMessage,
+  EvalProfile,
+  GreetingResponse,
+  OrderState,
+  ToolTraceItem,
+} from "./types";
 
 const DEFAULT_PROFILE: EvalProfile = {
   diet: "veg",
@@ -59,6 +73,9 @@ export default function App() {
   const [sending, setSending] = useState(false);
   const [cart, setCart] = useState<CartState>({ items: [], total: 0 });
   const [order, setOrder] = useState<OrderState | null>(null);
+  const [groupIdFromUrl, setGroupIdFromUrl] = useState<string | null>(null);
+  const [greeting, setGreeting] = useState<GreetingResponse | null>(null);
+  const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
   const initSession = async (nextProfile: EvalProfile) => {
@@ -66,6 +83,7 @@ export default function App() {
     setMessages([]);
     setCart({ items: [], total: 0 });
     setOrder(null);
+    setGreeting(null);
     const newSession = `web_${Date.now()}`;
     setSessionId(newSession);
 
@@ -73,12 +91,13 @@ export default function App() {
       const freshToken = await fetchEvalToken(nextProfile);
       setToken(freshToken);
       setProfile(nextProfile);
-      const greeting = await fetchGreeting(freshToken);
+      const g = await fetchGreeting(freshToken);
+      setGreeting(g);
       setMessages([
         {
           id: "greeting",
           role: "assistant",
-          text: greeting,
+          text: g.greeting,
           traces: [],
         },
       ]);
@@ -101,9 +120,28 @@ export default function App() {
     void initSession(DEFAULT_PROFILE);
   }, []);
 
+  // Read ?group= URL param on load
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const g = params.get("group");
+    if (g) setGroupIdFromUrl(g);
+  }, []);
+
   useEffect(() => {
     bottomRef.current?.scrollIntoView({ behavior: "smooth" });
   }, [messages]);
+
+  // Keyboard shortcut: "/" focuses chat input when not inside an input
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "/" && !(e.target as HTMLElement).closest("input, textarea, select")) {
+        e.preventDefault();
+        inputRef.current?.focus();
+      }
+    };
+    window.addEventListener("keydown", onKey);
+    return () => window.removeEventListener("keydown", onKey);
+  }, []);
 
   // Poll active order status so the live tracker updates through the simulator stages
   useEffect(() => {
@@ -209,14 +247,31 @@ export default function App() {
     }
   };
 
+  const handleGroupPlaced = () => {
+    setOrder(null);
+    setGroupIdFromUrl(null);
+    window.history.replaceState({}, document.title, window.location.pathname);
+  };
+
   return (
     <div className="flex min-h-screen flex-col">
-      <ProfileBar profile={profile} loading={initializing} onApply={initSession} />
+      <ProfileBar
+        profile={profile}
+        loading={initializing}
+        onApply={initSession}
+        weather={greeting?.weather ?? null}
+      />
 
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 lg:flex-row">
         {/* Streaming Chat Column */}
         <section className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
           <div className="flex-1 space-y-4 overflow-y-auto p-4">
+            {initializing && (
+              <div className="flex flex-col items-center justify-center py-10 text-stone-400">
+                <div className="animate-pulse rounded-full h-8 w-8 bg-stone-200 mb-2" />
+                <span className="text-xs">Initializing Genie…</span>
+              </div>
+            )}
             {messages.map((msg) => (
               <div
                 key={msg.id}
@@ -231,6 +286,9 @@ export default function App() {
                       ? "border border-red-200 bg-red-50 text-red-800"
                       : "bg-stone-100 text-stone-800"
                   }`}
+                  role="log"
+                  aria-live="polite"
+                  aria-label={msg.role === "user" ? "User message" : "Assistant message"}
                 >
                   {msg.role === "user" ? (
                     <p className="text-sm">{msg.text}</p>
@@ -276,17 +334,20 @@ export default function App() {
             className="flex gap-2 border-t border-stone-200 p-3"
           >
             <input
+              ref={inputRef}
               type="text"
               value={input}
               onChange={(e) => setInput(e.target.value)}
               disabled={initializing || sending || !token}
               placeholder="Ask in English or Hinglish... (e.g., spicy veg under ₹300)"
               className="flex-1 rounded-xl border border-stone-300 px-3.5 py-2 text-sm outline-none focus:border-orange-500"
+              aria-label="Chat input"
             />
             <button
               type="submit"
               disabled={initializing || sending || !token || !input.trim()}
               className="rounded-xl bg-orange-500 px-5 py-2 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
+              aria-label="Send message"
             >
               {sending ? "..." : "Send"}
             </button>
@@ -295,6 +356,15 @@ export default function App() {
 
         {/* Live Cart & Order Tracker */}
         <CartSidebar cart={cart} order={order} />
+
+        {/* Group Order Panel */}
+        <GroupPanel
+          token={token}
+          groupId={groupIdFromUrl}
+          cartRestaurantId={cart.restaurant_id ?? null}
+          cartRestaurantName={cart.restaurant_name ?? null}
+          onGroupPlaced={handleGroupPlaced}
+        />
       </main>
     </div>
   );

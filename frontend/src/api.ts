@@ -1,4 +1,11 @@
-import type { CartState, EvalProfile, OrderState, SSEEvent } from "./types";
+import type {
+  CartState,
+  EvalProfile,
+  GroupCartState,
+  GreetingResponse,
+  OrderState,
+  SSEEvent,
+} from "./types";
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000").replace(/\/+$/, "");
 
@@ -15,13 +22,12 @@ export async function fetchEvalToken(profile: EvalProfile): Promise<string> {
   return data.token;
 }
 
-export async function fetchGreeting(token: string): Promise<string> {
+export async function fetchGreeting(token: string): Promise<GreetingResponse> {
   const res = await fetch(`${API_BASE}/api/chat/greeting`, {
     headers: { Authorization: `Bearer ${token}` },
   });
-  if (!res.ok) return "Hey! What would you like to eat today?";
-  const data = (await res.json()) as { greeting: string };
-  return data.greeting;
+  if (!res.ok) return { meal_window: "", weather: null, greeting: "Hey! What would you like to eat today?" };
+  return (await res.json()) as GreetingResponse;
 }
 
 export async function fetchCart(token: string): Promise<CartState> {
@@ -92,4 +98,119 @@ export async function streamChat(
       }
     }
   }
+}
+
+/** ---------- Group Ordering API ---------- */
+
+export async function createGroup(token: string, restaurantId: string): Promise<{
+  group_id: string;
+  restaurant_id: string;
+  share_path: string;
+  expires_at: string;
+  status: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/group/create`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ restaurant_id: restaurantId }),
+  });
+  if (!res.ok) throw new Error(`Create group failed (HTTP ${res.status})`);
+  return (await res.json()) as {
+    group_id: string;
+    restaurant_id: string;
+    share_path: string;
+    expires_at: string;
+    status: string;
+  };
+}
+
+export async function joinGroup(token: string, groupId: string): Promise<{
+  status: string;
+  group_id: string;
+  share_path: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/group/join`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ group_id: groupId }),
+  });
+  if (!res.ok) throw new Error(`Join group failed (HTTP ${res.status})`);
+  return (await res.json()) as { status: string; group_id: string; share_path: string };
+}
+
+export async function addGroupItem(token: string, groupId: string, dishId: string, quantity: number): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/items`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ dish_id: dishId, quantity }),
+  });
+  if (!res.ok) throw new Error(`Add group item failed (HTTP ${res.status})`);
+}
+
+export async function removeGroupItem(token: string, groupId: string, dishId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/items/${dishId}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Remove group item failed (HTTP ${res.status})`);
+}
+
+export async function leaveGroup(token: string, groupId: string): Promise<void> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/leave`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Leave group failed (HTTP ${res.status})`);
+}
+
+export async function getGroupCart(token: string, groupId: string): Promise<GroupCartState> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/cart`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Get group cart failed (HTTP ${res.status})`);
+  return (await res.json()) as GroupCartState;
+}
+
+export async function previewGroupOrder(token: string, groupId: string): Promise<{
+  confirmation_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  items: Array<{ dish_id: string; name: string; user_id: string; quantity: number; unit_price: number; line_total: number }>;
+  subtotal: number;
+  delivery_fee: number;
+  taxes: number;
+  total: number;
+  eta_minutes: number;
+  requires_high_value_confirm: boolean;
+  high_value_confirmed: boolean;
+  expires_at: string;
+}> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/preview`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(`Preview group order failed (HTTP ${res.status})`);
+  return (await res.json()) as any;
+}
+
+export async function placeGroupOrder(token: string, groupId: string, confirmationId: string): Promise<any> {
+  const res = await fetch(`${API_BASE}/api/group/${groupId}/place`, {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ confirmation_id: confirmationId }),
+  });
+  if (!res.ok) throw new Error(`Place group order failed (HTTP ${res.status})`);
+  return await res.json();
 }

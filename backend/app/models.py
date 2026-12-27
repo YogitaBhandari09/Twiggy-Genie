@@ -48,6 +48,9 @@ class User(Base):
     addresses: Mapped[list["Address"]] = relationship(back_populates="user", cascade="all, delete-orphan")
     cart: Mapped["Cart | None"] = relationship(back_populates="user", uselist=False, cascade="all, delete-orphan")
     orders: Mapped[list["Order"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    group_orders: Mapped[list["GroupOrder"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
+    participants: Mapped[list["GroupParticipant"]] = relationship(back_populates="user", cascade="all, delete-orphan")
+    group_cart_items: Mapped[list["GroupCartItem"]] = relationship(back_populates="user", cascade="all, delete-orphan")
 
 
 class Address(Base):
@@ -205,3 +208,60 @@ class OrderEvent(Base):
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
 
     order: Mapped["Order"] = relationship(back_populates="events")
+
+
+# Group ordering enums & models
+GroupOrderStatusEnum = Enum(
+    "OPEN", "PLACED", "CANCELLED", "EXPIRED",
+    name="GroupOrderStatus",
+    create_type=False,
+)
+
+
+class GroupOrder(Base):
+    __tablename__ = "group_orders"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)  # grp_<hex>
+    owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    restaurant_id: Mapped[str] = mapped_column(ForeignKey("restaurants.id", ondelete="CASCADE"), nullable=False)
+    status: Mapped[str] = mapped_column(GroupOrderStatusEnum, default="OPEN", nullable=False)
+    expires_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, onupdate=utcnow, nullable=False)
+
+    owner: Mapped["User"] = relationship(back_populates="group_orders")
+    restaurant: Mapped["Restaurant"] = relationship()
+    participants: Mapped[list["GroupParticipant"]] = relationship(back_populates="group", cascade="all, delete-orphan")
+    cart_items: Mapped[list["GroupCartItem"]] = relationship(back_populates="group", cascade="all, delete-orphan")
+
+
+class GroupParticipant(Base):
+    __tablename__ = "group_participants"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    group_id: Mapped[str] = mapped_column(ForeignKey("group_orders.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    display_name: Mapped[str | None] = mapped_column(String, nullable=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    group: Mapped["GroupOrder"] = relationship(back_populates="participants")
+    user: Mapped["User"] = relationship(back_populates="participants")
+
+    __table_args__ = (UniqueConstraint("group_id", "user_id", name="uq_group_participant"),)
+
+
+class GroupCartItem(Base):
+    __tablename__ = "group_cart_items"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    group_id: Mapped[str] = mapped_column(ForeignKey("group_orders.id", ondelete="CASCADE"), nullable=False)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    dish_id: Mapped[str] = mapped_column(ForeignKey("dishes.id", ondelete="CASCADE"), nullable=False)
+    quantity: Mapped[int] = mapped_column(Integer, default=1, nullable=False)
+    unit_price: Mapped[int] = mapped_column(Integer, nullable=False)
+
+    group: Mapped["GroupOrder"] = relationship(back_populates="cart_items")
+    user: Mapped["User"] = relationship(back_populates="group_cart_items")
+    dish: Mapped["Dish"] = relationship()
+
+    __table_args__ = (UniqueConstraint("group_id", "user_id", "dish_id", name="uq_group_cart_item"),)

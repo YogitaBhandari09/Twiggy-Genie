@@ -5,6 +5,7 @@ from pydantic import BaseModel, Field, field_validator
 
 from app.agent import clear_history, get_time_of_day_context, run_agent_stream
 from app.auth import get_current_user
+from app.context import get_weather_context
 from app.models import User
 
 router = APIRouter(prefix="/api/chat", tags=["Genie Agent"])
@@ -47,9 +48,12 @@ class ResetChatRequest(BaseModel):
 @router.get("/greeting")
 def get_greeting(current_user: User = Depends(get_current_user)) -> dict[str, str]:
     window, hint = get_time_of_day_context()
+    weather = get_weather_context(current_user.city)
+    weather_part = f" It's {weather['description']} and {weather['temperature_c']}°C in {current_user.city} — {weather['hint']}" if weather else ""
     return {
         "meal_window": window,
-        "greeting": f"Hey {current_user.name}! {hint} (Diet: {current_user.diet}, City: {current_user.city})",
+        "weather": weather,
+        "greeting": f"Hey {current_user.name}! {hint} (Diet: {current_user.diet}, City: {current_user.city}){weather_part}",
     }
 
 

@@ -13,15 +13,17 @@ flowchart LR
     end
 
     subgraph Backend["FastAPI Backend (Render Docker)"]
-        API["/api/*<br/>Auth • Profile • Cart • Orders • Chat SSE"]
+        API["/api/*<br/>Auth • Profile • Cart • Orders • Chat SSE<br/>Group Ordering • Weather Context"]
         AGENT["Genie Agent Loop<br/>Gemini gemini-3.5-flash-lite"]
         MCP["/mcp and /mcp/<br/>FastMCP Streamable HTTP<br/>+ Bearer JWT middleware"]
         GUARD["Deterministic Guardrails<br/>allergen • diet • closed • high-value • confirmation"]
         SIM["Order Lifecycle Simulator<br/>PLACED → ACCEPTED → PREPARING →<br/>OUT_FOR_DELIVERY → DELIVERED"]
+        WEATHER["Weather Context<br/>OpenWeather Free Tier<br/>10-min cache per city"]
     end
 
-    DB[("PostgreSQL (Neon)<br/>users • addresses • restaurants • dishes<br/>carts • cart_items • order_confirmations<br/>orders • order_items • order_events")]
+    DB[("PostgreSQL (Neon)<br/>users • addresses • restaurants • dishes<br/>carts • cart_items • order_confirmations<br/>orders • order_items • order_events<br/>group_orders • group_participants •<br/>group_cart_items")]
     GEMINI["Google Gemini API"]
+    OPENWEATHER["OpenWeather API"]
 
     UI -- "REST + Bearer JWT" --> API
     UI -- "SSE /api/chat" --> API
@@ -33,6 +35,9 @@ flowchart LR
     API --> DB
     API --> SIM
     SIM --> DB
+    API --> WEATHER
+    WEATHER --> OPENWEATHER
+    AGENT -.-> WEATHER
 ```
 
 ```text
@@ -265,6 +270,14 @@ MCP tool errors are returned as structured JSON (`{"error": true, "code": "...",
 | `POST` | `/api/chat` | Bearer | Streaming agent response (SSE). |
 | `POST` | `/api/chat/reset` | Bearer | Clear conversation history for a session. |
 | `GET` | `/api/orders/{order_id}/stream` | Bearer | SSE order status replay + live updates. |
+| `POST` | `/api/group/create` | Bearer | Create a group order (owner + 1st participant), 2-hour TTL. |
+| `POST` | `/api/group/join` | Bearer | Join an open group (idempotent, max 10 participants). |
+| `POST` | `/api/group/{group_id}/items` | Bearer | Add a dish to group cart (guardrailed per participant's profile). |
+| `DELETE` | `/api/group/{group_id}/items/{dish_id}` | Bearer | Remove own item from group cart. |
+| `POST` | `/api/group/{group_id}/leave` | Bearer | Leave group; owner leaving cancels. |
+| `GET` | `/api/group/{group_id}/cart` | Bearer | View group cart grouped by participant with subtotals. |
+| `POST` | `/api/group/{group_id}/preview` | Bearer (owner) | Owner-only single-use `OrderConfirmation` (5-min TTL). |
+| `POST` | `/api/group/{group_id}/place` | Bearer (owner) | Owner-only place order from `confirmation_id`. |
 | `POST` | `/mcp` and `/mcp/` | Bearer | Streamable HTTP MCP (JSON-RPC 2.0); returns `401` without a valid JWT. |
 
 ### Eight MCP tools
@@ -319,18 +332,51 @@ Order status uses a separate SSE stream: `GET /api/orders/{order_id}/stream` rea
 
 **Trade-off.** Conversation history is in-memory per process, so multi-worker/restart deployments lose sessions; the lifecycle simulator is in-process asyncio, so it also assumes a single backend instance. That is fine for this single-instance Render deployment. Horizontal scaling would move history to Redis and the simulator/event fan-out to a worker + pub/sub (or Postgres LISTEN/NOTIFY). The polling stream is simple and avoids a broker, at the cost of up to one poll interval of latency.
 
+## 7. Group Ordering Data Model
+
+Three new tables back secure multi-user shared carts:
+
+```
+group_orders          id (grp_<hex>), owner_id, restaurant_id,
+                      status (OPEN|PLACED|CANCELLED|EXPIRED),
+                      expires_at (2-hour TTL), created_at, updated_at
+
+group_participants    id, group_id, user_id, display_name, joined_at,
+                      unique(group_id, user_id)
+
+group_cart_items      id, group_id, user_id, dish_id, quantity, unit_price,
+                      unique(group_id, user_id, dish_id)
+```
+
+**Security boundary:** `preview` and `place` are owner-only (403 for non-owners). Every `group_cart_items` write runs `guardrails.py` (`check_restaurant_open`, `check_diet`, `check_allergens`) against **the adding participant's own profile**, so a veg/peanut-allergic participant cannot have incompatible items added on their behalf. The owner's `place` creates a single-use `OrderConfirmation` (5-min TTL, SHA-256 hash of sorted `(user_id, dish_id, qty, unit_price)`), validates it via `guardrails.validate_confirmation(...)`, then creates `Order` + `OrderItem`s + `OrderEvent` and marks the group `PLACED`.
+
 ---
 
-## 7. Deployment Topology
+## 8. Weather & Time-of-Day Recommendations
+
+Optional `OPENWEATHER_KEY` (OpenWeather Free Tier) is read by `backend/app/context.py`:
+- `get_weather_context(city)` calls `https://api.openweathermap.org/data/2.5/weather` with a **3-second timeout** and **10-minute in-memory cache** per city (well under the 1,000/day free tier).
+- Maps conditions (`rain`/`drizzle`/`thunderstorm`, `hot ≥ 32°C`, `cool ≤ 18°C`, `clear`/`clouds`) to short recommendation hints.
+- **Graceful fallback:** missing/empty key, network failure, timeout, or non-200 response returns `None` silently — chat and greeting never crash. Falls back to IST time-of-day suggestions only.
+
+Wired into:
+- `build_system_prompt()` in `agent.py` (adds a weather line to the system context).
+- `GET /api/chat/greeting` returns `{ "meal_window", "weather", "greeting" }`.
+- `ProfileBar.tsx` shows a subtle weather pill when weather is present.
+
+---
+
+## 9. Deployment Topology
 
 - **Backend (Render)**: Docker from `backend/Dockerfile` (`python:3.10-slim`), binds `0.0.0.0:${PORT:-8000}`, health check `/health`. `render.yaml` declares env vars with `sync: false` so secrets are entered in the Render dashboard only.
 - **Frontend (Vercel)**: static Vite build from `frontend/`, SPA rewrite via `frontend/vercel.json`, `VITE_API_BASE_URL` pointing at the Render service URL (no trailing slash required).
 - **Config** (`backend/app/config.py`): loads `backend/.env` then root `.env`; supports `PORT`, comma-separated `CORS_ORIGIN`, and defaults `MCP_SERVER_URL` to `http://127.0.0.1:${PORT}/mcp/` when unset. CORS allows configured origins plus localhost dev ports and `https://*.vercel.app`.
 - **Database**: Neon PostgreSQL accessed via `DATABASE_URL` (pooled); schema is seeded with the Compose dataset (120 restaurants, 3,000 dishes).
 
-## 8. Known Limitations
+## 10. Known Limitations
 
 - In-memory conversation history and order simulator (single-instance assumption).
 - Eval cost figures are estimates based on Gemini usage metadata and configurable per-million-token rates.
 - Regex-based injection sanitizer is defense-in-depth, not a semantic classifier.
-- No rate limiting on `/api/eval/token` (evaluator contract requires open creation); production would add network/IP controls.
+- Rate limiter is in-memory per process (single-instance); distributed deployments would need Redis-backed limiting.
+- Voice ordering is intentionally deferred (no mic/speaker buttons).

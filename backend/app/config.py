@@ -31,6 +31,9 @@ class Settings(BaseSettings):
     GEMINI_MODEL: str = DEFAULT_GEMINI_MODEL
     MCP_SERVER_URL: str = ""
 
+    # Optional: OpenWeather Free Tier for weather-aware recommendations
+    OPENWEATHER_KEY: str = ""
+
     @field_validator("GEMINI_API_KEY", "MCP_SERVER_URL", mode="before")
     @classmethod
     def _strip_string_setting(cls, value: object) -> object:

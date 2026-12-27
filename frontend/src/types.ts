@@ -75,3 +75,54 @@ export type SSEEvent =
       total_latency_ms: number;
     }
   | { type: "error"; message: string };
+
+// ---------- Group Ordering Types ----------
+
+export interface GroupParticipantInfo {
+  user_id: string;
+  display_name: string;
+  joined_at: string;
+  items: GroupCartItemInfo[];
+  subtotal: number;
+}
+
+export interface GroupCartItemInfo {
+  dish_id: string;
+  name: string;
+  veg_type: string;
+  allergens: string[];
+  unit_price: number;
+  quantity: number;
+  line_total: number;
+  added_by_user_id: string;
+}
+
+export interface GroupCartState {
+  group_id: string;
+  restaurant_id: string;
+  restaurant_name: string | null;
+  status: string;
+  is_owner: boolean;
+  participants: GroupParticipantInfo[];
+  item_groups: GroupParticipantInfo[];
+  subtotal: number;
+  delivery_fee: number;
+  taxes: number;
+  total: number;
+  expires_at: string;
+}
+
+export interface WeatherContext {
+  city: string;
+  condition: string;
+  description: string;
+  temperature_c: number;
+  humidity: number;
+  hint: string;
+}
+
+export interface GreetingResponse {
+  meal_window: string;
+  weather: WeatherContext | null;
+  greeting: string;
+}

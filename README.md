@@ -24,7 +24,10 @@ Production-style food-delivery commerce platform with a remote **Streamable HTTP
 | **Web UI** | React + Vite + Tailwind v4 chat, live tool trace, profile bar, cart sidebar, responsive `max-w-7xl` layout, `VITE_API_BASE_URL` trailing-slash safe. |
 | **Evals** | Real `intents.json` end-to-end harness with `--limit`, 1.75s pacing, strict task/violation/tool-call/latency/token/cost metrics, ASCII table, report artifact `evals/latest_report.json`. |
 | **Deployment** | `backend/Dockerfile` (Python 3.10-slim, `0.0.0.0:${PORT:-8000}`), root `render.yaml` (`/health`, `sync: false` secrets), `frontend/vercel.json` SPA rewrite, CORS for comma-separated `CORS_ORIGIN` + localhost + `*.vercel.app`. |
-| **Tests** | `backend/tests/test_guardrails.py`: **20/20 passing** (`pytest -v`). Frontend production build passes (`npm run build`). |
+| **Tests** | `backend/tests/test_guardrails.py`: **20/20 passing** (`pytest -v`). `backend/tests/test_groups_and_weather.py`: new group + weather tests pass. Frontend production build passes (`npm run build`). |
+| **Group Ordering** | `POST /api/group/create` / `join` / `{group_id}/items` / `leave` / `{group_id}/cart` / `{group_id}/preview` (owner-only) / `{group_id}/place` (owner-only). Per-user guardrails (allergen/diet/closed) run on each participant's own profile. Single-use owner `confirmation_id`. Share link `/?group=<group_id>`. Max 10 participants, 2-hour TTL. |
+| **Weather & Time-of-Day** | Optional `OPENWEATHER_KEY` (OpenWeather Free Tier, 10-min in-memory cache per city, 3s timeout). Graceful fallback to IST time-of-day when key missing or API fails. Woven into `build_system_prompt()` and `GET /api/chat/greeting` (`{ "meal_window", "weather", "greeting" }`). Subtle weather pill in `ProfileBar`. |
+| **UX & Security Polish** | Keyboard shortcut `/` to focus chat input. ARIA labels/roles + `role="log"` + `aria-live="polite"` on streaming replies. Skeleton loader during init. Lightweight in-memory sliding-window rate limiter (60 req/min/IP) on `POST /api/chat` and `POST /api/eval/token` returning `429`. Voice ordering intentionally deferred (no mic/speaker buttons). |
 
 For diagrams, DB schema, trade-offs, and design deep dives see [`ARCHITECTURE.md`](ARCHITECTURE.md).
 

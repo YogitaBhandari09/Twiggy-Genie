@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { DietType, EvalProfile } from "../types";
+import type { DietType, EvalProfile, WeatherContext } from "../types";
 
 const CITIES = ["Bengaluru", "Mumbai", "Delhi", "Hyderabad", "Chennai", "Pune"];
 const ALLERGENS = ["peanut", "dairy", "gluten", "shellfish", "soy", "tree_nut", "egg"];
@@ -9,9 +9,10 @@ interface Props {
   profile: EvalProfile;
   loading: boolean;
   onApply: (next: EvalProfile) => void;
+  weather: WeatherContext | null;
 }
 
-export function ProfileBar({ profile, loading, onApply }: Props) {
+export function ProfileBar({ profile, loading, onApply, weather }: Props) {
   const [draft, setDraft] = useState<EvalProfile>(profile);
   const [open, setOpen] = useState(false);
 
@@ -41,6 +42,11 @@ export function ProfileBar({ profile, loading, onApply }: Props) {
           {profile.allergens.length > 0 && (
             <span className="rounded-full bg-amber-100 px-2.5 py-0.5 text-xs font-medium text-amber-800">
               No {profile.allergens.join(", ")}
+            </span>
+          )}
+          {weather && (
+            <span className="rounded-full bg-blue-100 px-2.5 py-0.5 text-xs font-medium text-blue-800">
+              🌤️ {weather.temperature_c}°C · {weather.description}
             </span>
           )}
         </div>
