@@ -265,6 +265,65 @@ export async function readApiError(res: Response, fallback: string): Promise<str
   return `${fallback} (HTTP ${res.status})`;
 }
 
+/** ---------- Direct cart checkout (preview -> confirmation_id -> place) ---------- */
+
+export interface OrderPreview {
+  confirmation_id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  items: Array<{
+    dish_id: string;
+    name: string;
+    unit_price: number;
+    quantity: number;
+    line_total: number;
+  }>;
+  subtotal: number;
+  delivery_fee: number;
+  taxes: number;
+  total: number;
+  eta_minutes: number;
+  requires_high_value_confirm: boolean;
+  high_value_confirmed: boolean;
+  expires_at: string;
+}
+
+/** POST /api/orders/preview — mints a single-use confirmation_id and re-checks guardrails. */
+export async function previewCartOrder(token: string): Promise<OrderPreview> {
+  const res = await fetch(`${API_BASE}/api/orders/preview`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({}),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not preview order"));
+  return (await res.json()) as OrderPreview;
+}
+
+/** POST /api/orders/confirm-high-value — records secondary confirmation for totals > ₹2,000. */
+export async function confirmHighValueCartOrder(
+  token: string,
+  confirmationId: string
+): Promise<OrderPreview> {
+  const res = await fetch(`${API_BASE}/api/orders/confirm-high-value`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmation_id: confirmationId }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not confirm high-value order"));
+  return (await res.json()) as OrderPreview;
+}
+
+/** POST /api/orders — sends the exact confirmation_id minted by preview. */
+export async function placeCartOrder(token: string, confirmationId: string): Promise<OrderState> {
+  const res = await fetch(`${API_BASE}/api/orders`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ confirmation_id: confirmationId }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not place order"));
+  return (await res.json()) as OrderState;
+}
+
 /** ---------- Cart mutations (Phase 7 live cart controls) ---------- */
 
 export async function addCartItem(token: string, dishId: string, quantity = 1): Promise<CartState> {

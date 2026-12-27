@@ -562,6 +562,14 @@ export default function App() {
     setHistoryVersion((v) => v + 1);
   };
 
+  const handleCartOrderPlaced = (placed: OrderState) => {
+    setOrder(placed);
+    setHistoryVersion((v) => v + 1);
+    setSidebarTab("tracking");
+    if (token) void fetchCart(token).then(setCart).catch(() => setCart({ items: [], total: 0 }));
+    showToast("Order placed — tracking live status", "success");
+  };
+
   const addDishToCart = async (dishId: string): Promise<boolean> => {
     if (!token) return false;
     try {
@@ -1024,8 +1032,10 @@ export default function App() {
               order={order}
               budget={profile.budget}
               busyDishId={cartBusy}
+              token={token}
               onQuantityChange={(dishId, qty) => void handleQuantityChange(dishId, qty)}
               onRemove={(dishId) => void handleRemoveFromCart(dishId)}
+              onOrderPlaced={handleCartOrderPlaced}
             />
           )}
           {sidebarTab === "group" && (
