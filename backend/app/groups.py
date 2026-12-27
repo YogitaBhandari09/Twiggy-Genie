@@ -19,7 +19,7 @@ from typing import Any
 
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
-from sqlalchemy import delete, select
+from sqlalchemy import delete, select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import get_current_user, get_default_address
@@ -32,7 +32,7 @@ from app.guardrails import (
     ensure_utc,
     validate_confirmation,
 )
-from app.commerce import _schedule_simulator
+from app.commerce import _schedule_simulator, _serialize_order
 from app.models import (
     Dish,
     GroupCartItem,
@@ -89,6 +89,10 @@ class GroupPreviewResponse(BaseModel):
     requires_high_value_confirm: bool
     high_value_confirmed: bool
     expires_at: datetime
+
+
+class GroupPreviewRequest(BaseModel):
+    high_value_confirmed: bool = False
 
 
 class GroupPlaceRequest(BaseModel):
@@ -200,8 +204,7 @@ def create_group(
     restaurant = db.get(Restaurant, body.restaurant_id)
     if restaurant is None:
         raise HTTPException(status_code=404, detail=f"Restaurant {body.restaurant_id} not found")
-    if not restaurant.is_open:
-        raise HTTPException(status_code=400, detail="Restaurant is currently closed")
+    check_restaurant_open(restaurant.id, restaurant.name, restaurant.is_open)
 
     group_id = f"grp_{secrets.token_hex(8)}"
     expires_at = datetime.now(timezone.utc) + timedelta(hours=GROUP_TTL_HOURS)
@@ -419,6 +422,7 @@ def get_group_cart(
 @router.post("/{group_id}/preview", response_model=GroupPreviewResponse, status_code=200)
 def preview_group_order(
     group_id: str,
+    body: GroupPreviewRequest = GroupPreviewRequest(),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
 ) -> GroupPreviewResponse:
@@ -470,7 +474,7 @@ def preview_group_order(
         total=total,
         eta_minutes=45,
         requires_high_value_confirm=requires_hv,
-        high_value_confirmed=not requires_hv,
+        high_value_confirmed=(not requires_hv) or body.high_value_confirmed,
         expires_at=expires_at,
     )
     db.add(conf)
@@ -519,6 +523,10 @@ async def place_group_order(
         raise HTTPException(status_code=403, detail="Only the group owner can place the order")
     if group.status != "OPEN":
         raise HTTPException(status_code=409, detail="Group is not open")
+    if _is_expired(group):
+        group.status = "EXPIRED"
+        db.commit()
+        raise HTTPException(status_code=410, detail="Group has expired")
 
     conf = db.scalar(
         select(OrderConfirmation).where(
@@ -526,13 +534,40 @@ async def place_group_order(
             OrderConfirmation.user_id == group.owner_id,
         )
     )
-    all_items = db.scalars(select(GroupCartItem).where(GroupCartItem.group_id == group_id)).all()
+    all_items = db.scalars(
+        select(GroupCartItem)
+        .where(GroupCartItem.group_id == group_id)
+        .options(selectinload(GroupCartItem.dish), selectinload(GroupCartItem.user))
+    ).all()
     cart_hash = _compute_group_cart_hash(list(all_items))
     validate_confirmation(conf, group.owner_id, cart_hash)
 
-    addr = get_default_address(db, current_user)
+    # Re-validate closed restaurant and every participant's diet/allergens at placement.
     restaurant = db.get(Restaurant, group.restaurant_id)
+    if restaurant is None or not restaurant.is_open:
+        check_restaurant_open(group.restaurant_id, restaurant.name if restaurant else group.restaurant_id, False)
+    for ci in all_items:
+        item_user = ci.user
+        if item_user is None:
+            item_user = db.get(User, ci.user_id)
+        check_restaurant_open(ci.dish.restaurant_id, ci.dish.restaurant.name, ci.dish.restaurant.is_open)
+        check_diet(ci.dish.name, ci.dish.veg_type, ci.dish.jain_friendly, item_user.diet)
+        check_allergens(ci.dish.name, list(ci.dish.allergens or []), list(item_user.allergens or []))
+
     now = datetime.now(timezone.utc)
+    claimed = db.execute(
+        update(OrderConfirmation)
+        .where(OrderConfirmation.id == conf.id, OrderConfirmation.used_at.is_(None))
+        .values(used_at=now)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "CONFIRMATION_ALREADY_USED", "message": "confirmation_id has already been used."},
+        )
+
+    addr = get_default_address(db, current_user)
 
     order = Order(
         user_id=group.owner_id,
@@ -570,7 +605,6 @@ async def place_group_order(
     # Clear group cart items and mark group placed
     db.execute(delete(GroupCartItem).where(GroupCartItem.group_id == group_id))
     group.status = "PLACED"
-    conf.used_at = now
     db.add(OrderEvent(order_id=order.id, status="PLACED", note="Group order placed and sent to restaurant."))
     db.commit()
 
@@ -582,4 +616,4 @@ async def place_group_order(
         .where(Order.id == order.id, Order.user_id == group.owner_id)
         .options(selectinload(Order.items), selectinload(Order.events))
     )
-    return OrderOut.model_validate(order)
+    return _serialize_order(order)

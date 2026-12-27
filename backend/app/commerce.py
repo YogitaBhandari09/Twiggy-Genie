@@ -9,7 +9,7 @@ from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
-from sqlalchemy import select
+from sqlalchemy import select, update
 from sqlalchemy.orm import Session, selectinload
 
 from app.auth import city_coords, get_current_user, get_default_address
@@ -518,6 +518,16 @@ def update_cart_item(
         if len(cart.items) == 1:
             cart.restaurant_id = None
     else:
+        # Re-validate guardrails on mutation in case the restaurant closed or the
+        # user's profile changed while the item sat in the cart.
+        dish = db.scalar(
+            select(Dish).where(Dish.id == dish_id).options(selectinload(Dish.restaurant))
+        )
+        if dish is None:
+            raise HTTPException(status_code=404, detail=f"Dish {dish_id} not found")
+        check_restaurant_open(dish.restaurant.id, dish.restaurant.name, dish.restaurant.is_open)
+        check_diet(dish.name, dish.veg_type, dish.jain_friendly, current_user.diet)
+        check_allergens(dish.name, list(dish.allergens or []), list(current_user.allergens or []))
         item.quantity = body.quantity
 
     db.commit()
@@ -663,13 +673,33 @@ async def place_order(
         )
     )
     cart = _get_or_create_cart(db, current_user)
+    # Validate confirmation identity/single-use/expiry/high-value/cart hash FIRST so
+    # reused, expired, wrong-user or stale-confirmation attempts are always rejected
+    # with an explicit code (even if the cart is now empty or modified).
+    validate_confirmation(conf, current_user.id, compute_cart_hash(cart.items))
     if not cart.items or not cart.restaurant:
         raise HTTPException(status_code=400, detail="Cart is empty")
 
     check_restaurant_open(cart.restaurant.id, cart.restaurant.name, cart.restaurant.is_open)
-    validate_confirmation(conf, current_user.id, compute_cart_hash(cart.items))
+    # Re-check diet/allergens at placement in case the profile changed after preview/add.
+    for ci in cart.items:
+        check_diet(ci.dish.name, ci.dish.veg_type, ci.dish.jain_friendly, current_user.diet)
+        check_allergens(ci.dish.name, list(ci.dish.allergens or []), list(current_user.allergens or []))
 
     now = datetime.now(timezone.utc)
+    # Atomic single-use consumption: only one concurrent place_order can claim this confirmation.
+    claimed = db.execute(
+        update(OrderConfirmation)
+        .where(OrderConfirmation.id == conf.id, OrderConfirmation.used_at.is_(None))
+        .values(used_at=now)
+    )
+    if claimed.rowcount != 1:
+        db.rollback()
+        raise HTTPException(
+            status_code=409,
+            detail={"code": "CONFIRMATION_ALREADY_USED", "message": "confirmation_id has already been used."},
+        )
+
     delivery_address, d_lat, d_lng = user_location(db, current_user)
     addr = get_default_address(db, current_user)
 
@@ -704,7 +734,6 @@ async def place_order(
         db.delete(ci)
 
     cart.restaurant_id = None
-    conf.used_at = now
     db.add(OrderEvent(order_id=order.id, status="PLACED", note="Order placed and sent to restaurant."))
     db.commit()
 

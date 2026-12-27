@@ -72,6 +72,7 @@ export function GroupPanel({
     items: Array<{ dish_id: string; name: string; user_id: string; quantity: number; line_total: number }>;
   } | null>(null);
   const [placeLoading, setPlaceLoading] = useState(false);
+  const [highValueAck, setHighValueAck] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [copyConfirm, setCopyConfirm] = useState(false);
   const [selectedRestaurant, setSelectedRestaurant] = useState<string | null>(null);
@@ -221,6 +222,7 @@ export function GroupPanel({
     setError(null);
     try {
       const data = await previewGroupOrder(token, activeGroupId);
+      setHighValueAck(false);
       setPreview({
         confirmation_id: data.confirmation_id,
         total: data.total,
@@ -234,12 +236,23 @@ export function GroupPanel({
 
   const handleConfirmAndPlace = async () => {
     if (!preview || !activeGroupId) return;
+    if (preview.requires_high_value_confirm && !highValueAck) {
+      setError("Please tick the high-value confirmation box (orders above ₹2,000) before placing.");
+      return;
+    }
     setPlaceLoading(true);
     setError(null);
     try {
-      await placeGroupOrder(token, activeGroupId, preview.confirmation_id);
+      let confirmationId = preview.confirmation_id;
+      if (preview.requires_high_value_confirm && highValueAck) {
+        // Explicit secondary confirmation: re-preview with the owner's acknowledgement.
+        const confirmed = await previewGroupOrder(token, activeGroupId, true);
+        confirmationId = confirmed.confirmation_id;
+      }
+      await placeGroupOrder(token, activeGroupId, confirmationId);
       setPreview(null);
       setGroupCart(null);
+      setHighValueAck(false);
       onGroupPlaced?.();
     } catch (err: any) {
       setError(friendlyGroupError(err, "Place order"));
@@ -470,9 +483,20 @@ export function GroupPanel({
                     <span className="font-bold block mt-0.5"> High-value order (₹2,000+) — owner confirmation required.</span>
                   )}
                 </p>
+                {preview.requires_high_value_confirm && (
+                  <label className="mt-2 flex items-center gap-1.5 text-[11px] font-medium text-amber-900">
+                    <input
+                      type="checkbox"
+                      checked={highValueAck}
+                      onChange={(e) => setHighValueAck(e.target.checked)}
+                      className="h-3 w-3 accent-orange-500"
+                    />
+                    I explicitly confirm this high-value order above ₹2,000
+                  </label>
+                )}
                 <button
                   type="button"
-                  disabled={placeLoading}
+                  disabled={placeLoading || (preview.requires_high_value_confirm && !highValueAck)}
                   onClick={handleConfirmAndPlace}
                   className="mt-2 w-full rounded-lg bg-orange-500 px-3 py-1.5 text-sm font-semibold text-white hover:bg-orange-600 disabled:opacity-50"
                 >

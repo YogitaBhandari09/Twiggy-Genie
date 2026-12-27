@@ -125,9 +125,14 @@ def reorder_order(
     cart.restaurant_id = restaurant.id
 
     for item in order.items:
-        dish = db.scalar(select(Dish).where(Dish.id == item.dish_id))
-        if dish is None:
+        dish = db.scalar(
+            select(Dish).where(Dish.id == item.dish_id).options(selectinload(Dish.restaurant))
+        )
+        if dish is None or dish.restaurant_id != restaurant.id:
             skipped.append(ReorderSkippedItem(dish_id=item.dish_id, name=item.name, reason="Dish is no longer on the menu"))
+            continue
+        if not dish.restaurant.is_open:
+            skipped.append(ReorderSkippedItem(dish_id=dish.id, name=dish.name, reason="Restaurant is currently closed"))
             continue
         # Re-run deterministic guardrails against the CURRENT profile.
         try:

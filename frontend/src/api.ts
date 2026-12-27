@@ -193,7 +193,7 @@ export async function getGroupCart(token: string, groupId: string): Promise<Grou
   return (await res.json()) as GroupCartState;
 }
 
-export async function previewGroupOrder(token: string, groupId: string): Promise<{
+export async function previewGroupOrder(token: string, groupId: string, highValueConfirmed = false): Promise<{
   confirmation_id: string;
   restaurant_id: string;
   restaurant_name: string;
@@ -209,7 +209,11 @@ export async function previewGroupOrder(token: string, groupId: string): Promise
 }> {
   const res = await fetch(`${API_BASE}/api/group/${groupId}/preview`, {
     method: "POST",
-    headers: { Authorization: `Bearer ${token}` },
+    headers: {
+      Authorization: `Bearer ${token}`,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ high_value_confirmed: highValueConfirmed }),
   });
   if (!res.ok) throw new Error(`Preview group order failed (HTTP ${res.status})`);
   return (await res.json()) as any;

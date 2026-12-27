@@ -39,7 +39,9 @@ def city_coords(city: str) -> tuple[float, float]:
 
 
 def normalize_allergens(allergens: list[str]) -> list[str]:
-    return sorted({a.strip().lower() for a in allergens if a and a.strip()})
+    from app.guardrails import normalize_allergen
+
+    return sorted({normalize_allergen(a) for a in allergens if a and a.strip()})
 
 
 def hash_password(password: str) -> str:
