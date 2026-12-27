@@ -65,11 +65,32 @@
 - [x] "Recommended for you" section with real catalogue data + SVG food visuals
 - [x] Design system in index.css (skeletons, scrollbar, animations)
 
-## Phase 6: Performance & Gemini Quota Optimization (PENDING)
-## Phase 7: Practical Industry-Level Extras (PENDING)
+## Phase 6: Performance & Gemini Quota Optimization (DONE)
+- [x] `gemini-3.5-flash-lite` configurable via `.env`, no paid models
+- [x] No live Gemini calls during coding/build/tests (unit tests mock LLM — zero Gemini calls)
+- [x] Dishes filtered via PostgreSQL (diet/price/cuisine/open) before reaching Gemini; compact top-N only
+- [x] Conversation history bounded (`MAX_HISTORY_MESSAGES = 24`)
+- [x] Tool-result payloads compacted for the model (`_compact_tool_result`: cap lists: search 5, menu 8, cart 15; strings 220 chars). UI/SSE still gets full result; guardrails run server-side on full data.
+- [x] Bounded retries/backoff for 429/5xx in `agent.py` (`GEMINI_MAX_ATTEMPTS = 3`)
+- [x] `/api/recommendations` cached per user/city for 5 min (`_RECS_CACHE`); weather cached 15 min
+- [x] Graceful quota-exhaustion fallback message in agent (429/RESOURCE_EXHAUSTED/quota/rate limit)
+- [x] App code has no logger/print of API keys, JWTs, passwords or PII; error SSE does not echo secrets
+- [x] Tests: 41/41 pass; frontend build clean
+- [x] Honest measurement note: no before/after live Gemini token runs were recorded in this pass because free-tier quota is limited; the changes are structural bounds (list/string caps, history cap, caches), not claimed latency numbers.
+
+## Phase 7: Practical Industry-Level Extras (IN PROGRESS)
+- [ ] Order History endpoint + UI (past orders with status & items)
+- [ ] Reorder button (re-validates open/diet/allergen guardrails on add)
+- [ ] "Your usual" preference memory from user's own past orders
+- [ ] Favorites (restaurants/dishes) persisted per user
+- [ ] Advanced filters in recommendations/discovery (cuisine, diet, max price, spice, min rating, max ETA)
+- [ ] Transparent checkout breakdown (already subtotal/delivery/GST/total) + ₹2,000+ warning
+- [ ] In-app toast on order status advance
+- [ ] Loading skeletons, friendly errors, ARIA polish
+
 ## Phase 8: Adversarial Security Audit, Hidden-Test Hardening & Evals (PENDING)
 ## Phase 9: Zero-Paid-Service Requirement (PENDING)
 ## Phase 10: Docs (README.md, ARCHITECTURE.md, IMPLEMENTATION_STATUS.md) (PENDING)
 
 ---
-Last updated: Phase 5 complete, Phase 6 next
+Last updated: Phase 6 complete, Phase 7 next

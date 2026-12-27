@@ -54,6 +54,10 @@ router = APIRouter(prefix="/api", tags=["Commerce"])
 
 _ACTIVE_SIMULATOR_TASKS: set[asyncio.Task] = set()
 
+# ---------- Read-heavy endpoint caches ----------
+_RECS_CACHE: dict[str, tuple[float, list[dict[str, Any]]]] = {}
+_RECS_CACHE_TTL_SEC = 300  # 5 minutes
+
 ORDER_PROGRESSION: list[tuple[str, str]] = [
     ("ACCEPTED", "Restaurant accepted your order."),
     ("PREPARING", "Chef has started preparing your dishes."),
@@ -282,6 +286,13 @@ def recommendations(
     """
     from app.context import get_weather_context, time_of_day_categories, weather_based_categories
 
+    # Cache recommendations per user for a short TTL (read-heavy endpoint)
+    now = time.time()
+    cache_key = f"{current_user.id}:{current_user.city}"
+    cached = _RECS_CACHE.get(cache_key)
+    if cached and cached[0] > now:
+        return cached[1]
+
     window, _hint = get_time_of_day_context()
     addr = get_default_address(db, current_user)
     u_lat, u_lng = (addr.lat, addr.lng) if addr else city_coords(current_user.city)
@@ -341,7 +352,9 @@ def recommendations(
 
     # Sort: category matches first, then rating, then price (budget-friendly)
     cards.sort(key=lambda c: (-c["score"], -c["rating"], c["price"]))
-    return cards[:12]
+    result = cards[:12]
+    _RECS_CACHE[cache_key] = (now + _RECS_CACHE_TTL_SEC, result)
+    return result
 
 
 @router.get("/restaurants/{restaurant_id}/menu", response_model=RestaurantMenuOut)

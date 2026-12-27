@@ -247,6 +247,43 @@ def _sse(event_type: str, payload: dict[str, Any]) -> str:
     return f"data: {json.dumps({'type': event_type, **payload}, ensure_ascii=False)}\n\n"
 
 
+# Bounds on tool payloads sent back to Gemini (reduces input tokens on free tier).
+_TOOL_LIST_LIMITS = {
+    "search_restaurants": 5,
+    "get_menu": 8,
+    "view_cart": 15,
+    "track_order": 3,
+    "cancel_order": 3,
+    "place_order": 3,
+}
+_COMPACT_STRING_LIMIT = 220
+_COMPACT_DEFAULT_LIST_LIMIT = 8
+
+
+def _compact_for_model(value: Any, tool_name: str = "") -> Any:
+    """Shrinks large text fields and caps list lengths in tool results."""
+    if isinstance(value, dict):
+        return {k: _compact_for_model(v, tool_name) for k, v in value.items()}
+    if isinstance(value, list):
+        limit = _TOOL_LIST_LIMITS.get(tool_name, _COMPACT_DEFAULT_LIST_LIMIT)
+        trimmed = value[:limit]
+        result: list[Any] = [_compact_for_model(item, tool_name) for item in trimmed]
+        if len(value) > limit:
+            result.append({"_omitted_items": len(value) - limit})
+        return result
+    if isinstance(value, str) and len(value) > _COMPACT_STRING_LIMIT:
+        return value[:_COMPACT_STRING_LIMIT] + "..."
+    return value
+
+
+def _compact_tool_result(tool_name: str, tool_result: Any) -> Any:
+    """Keeps compact, exact fields (ids, prices, flags) for the model."""
+    if not isinstance(tool_result, dict):
+        return tool_result
+    compact = _compact_for_model(tool_result, tool_name)
+    return compact if isinstance(compact, dict) else {"result": compact}
+
+
 def _get_history(user_id: str, session_id: str) -> list[dict[str, str]]:
     return _CONVERSATION_STORE.setdefault((user_id, session_id), [])
 
@@ -385,7 +422,7 @@ async def run_agent_stream(
                 response_parts.append(
                     types.Part.from_function_response(
                         name=tool_name,
-                        response={"result": tool_result},
+                        response={"result": _compact_tool_result(tool_name, tool_result)},
                     )
                 )
 
@@ -417,7 +454,17 @@ async def run_agent_stream(
             },
         )
     except Exception as exc:
-        yield _sse("error", {"message": f"Agent error: {exc}"})
+        msg = str(exc)
+        is_quota = any(k in msg.lower() for k in ("429", "resource_exhausted", "quota", "rate limit"))
+        if is_quota:
+            yield _sse(
+                "error",
+                {
+                    "message": "The Genie model is temporarily busy (quota/rate limit). Please wait a moment and try again — your cart and conversation are safe."
+                },
+            )
+        else:
+            yield _sse("error", {"message": f"Agent error: {exc}"})
     finally:
         if not model_saved:
             _rollback_pending_user_message(user_id, session_id, message)
