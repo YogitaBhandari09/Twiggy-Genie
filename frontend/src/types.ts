@@ -103,6 +103,7 @@ export interface GroupCartState {
   restaurant_name: string | null;
   status: string;
   is_owner: boolean;
+  owner_id: string;
   participants: GroupParticipantInfo[];
   item_groups: GroupParticipantInfo[];
   subtotal: number;

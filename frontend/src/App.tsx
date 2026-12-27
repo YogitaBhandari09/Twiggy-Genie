@@ -4,6 +4,7 @@ import {
   fetchEvalToken,
   fetchGreeting,
   fetchOrder,
+  fetchRestaurants,
   streamChat,
 } from "./api";
 import { CartSidebar } from "./components/CartSidebar";
@@ -75,6 +76,7 @@ export default function App() {
   const [order, setOrder] = useState<OrderState | null>(null);
   const [groupIdFromUrl, setGroupIdFromUrl] = useState<string | null>(null);
   const [greeting, setGreeting] = useState<GreetingResponse | null>(null);
+  const [openRestaurants, setOpenRestaurants] = useState<Array<{ id: string; name: string }>>([]);
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
 
@@ -101,6 +103,18 @@ export default function App() {
           traces: [],
         },
       ]);
+      // Load open restaurants for group creation picker
+      try {
+        const restaurants = await fetchRestaurants(freshToken, profile.city);
+        setOpenRestaurants(
+          restaurants
+            .filter((r) => r.is_open)
+            .map((r) => ({ id: r.id, name: r.name }))
+            .slice(0, 12),
+        );
+      } catch {
+        // Non-fatal: group creation picker simply won't show restaurants
+      }
     } catch (err) {
       setMessages([
         {
@@ -363,6 +377,7 @@ export default function App() {
           groupId={groupIdFromUrl}
           cartRestaurantId={cart.restaurant_id ?? null}
           cartRestaurantName={cart.restaurant_name ?? null}
+          openRestaurants={openRestaurants}
           onGroupPlaced={handleGroupPlaced}
         />
       </main>

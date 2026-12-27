@@ -178,6 +178,7 @@ def _serialize_group_cart(db: Session, group: GroupOrder, current_user_id: str) 
         "restaurant_name": group.restaurant.name if group.restaurant else None,
         "status": group.status,
         "is_owner": current_user_id == group.owner_id,
+        "owner_id": group.owner_id,
         "participants": list(participants_by_id.values()),
         "item_groups": list(items_by_participant.values()),
         "subtotal": grand_subtotal,

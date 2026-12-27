@@ -30,6 +30,14 @@ export async function fetchGreeting(token: string): Promise<GreetingResponse> {
   return (await res.json()) as GreetingResponse;
 }
 
+export async function fetchRestaurants(token: string, city?: string): Promise<Array<{ id: string; name: string; is_open: boolean }>> {
+  const res = await fetch(`${API_BASE}/api/restaurants${city ? `?city=${encodeURIComponent(city)}` : ""}`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return (await res.json()) as Array<{ id: string; name: string; is_open: boolean }>;
+}
+
 export async function fetchCart(token: string): Promise<CartState> {
   const res = await fetch(`${API_BASE}/api/cart`, {
     headers: { Authorization: `Bearer ${token}` },

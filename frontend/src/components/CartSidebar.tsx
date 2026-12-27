@@ -10,10 +10,14 @@ interface Props {
 export function CartSidebar({ cart, order }: Props) {
   const currentStepIdx = order ? ORDER_STEPS.indexOf(order.status) : -1;
 
+  const deliveryFee = cart.delivery_fee ?? 0;
+  const taxes = cart.taxes ?? 0;
+  const subtotal = cart.subtotal ?? 0;
+
   return (
     <aside className="flex w-full flex-col gap-4 lg:w-72 lg:shrink-0">
       {/* Live Cart Panel */}
-      <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+      <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col">
         <div className="mb-3 flex items-center justify-between">
           <h2 className="text-sm font-semibold text-stone-900">Live Cart</h2>
           {cart.eta_minutes ? (
@@ -24,19 +28,25 @@ export function CartSidebar({ cart, order }: Props) {
         </div>
 
         {cart.items.length === 0 ? (
-          <p className="text-xs text-stone-500">
-            Your cart is empty. Ask Genie to search or add a dish!
-          </p>
+          <div className="flex flex-col items-center justify-center py-6 text-center">
+            <div className="w-10 h-10 rounded-full bg-stone-100 flex items-center justify-center mb-2">
+              <span className="text-stone-400">🛒</span>
+            </div>
+            <p className="text-xs text-stone-500 font-medium mb-1">Your cart is empty</p>
+            <p className="text-[10px] text-stone-400 text-center max-w-[140px]">
+              Ask Genie to search for a dish or add something to get started.
+            </p>
+          </div>
         ) : (
           <>
             {cart.restaurant_name && (
               <p className="mb-2 text-xs font-medium text-stone-600">{cart.restaurant_name}</p>
             )}
-            <ul className="space-y-2 border-b border-stone-100 pb-3">
+            <ul className="space-y-2 border-b border-stone-100 pb-3 flex-1 overflow-y-auto">
               {cart.items.map((item) => (
-                <li key={item.dish_id} className="flex items-start justify-between text-xs">
-                  <div>
-                    <div className="font-medium text-stone-800">
+                <li key={item.dish_id} className="flex items-start justify-between text-xs gap-2">
+                  <div className="flex-1 min-w-0">
+                    <div className="font-medium text-stone-800 truncate">
                       {item.quantity}× {item.name}
                     </div>
                     <div className="text-[11px] text-stone-400">
@@ -44,14 +54,43 @@ export function CartSidebar({ cart, order }: Props) {
                       {item.allergens.length > 0 ? ` · ${item.allergens.join(", ")}` : ""}
                     </div>
                   </div>
-                  <span className="font-medium text-stone-800">₹{item.line_total}</span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      className="p-0.5 rounded hover:bg-stone-100 text-stone-400"
+                      title="Remove item"
+                      aria-label={`Remove ${item.name} from cart`}
+                    >
+                      ×
+                    </button>
+                    <span className="font-medium text-stone-800">₹{item.line_total}</span>
+                  </div>
                 </li>
               ))}
             </ul>
-            <div className="mt-3 flex items-center justify-between text-sm font-semibold text-stone-900">
-              <span>Total</span>
-              <span>₹{cart.total}</span>
+            <div className="mt-3 space-y-1">
+              <div className="flex justify-between text-xs text-stone-600">
+                <span>Subtotal</span>
+                <span>₹{subtotal}</span>
+              </div>
+              <div className="flex justify-between text-xs text-stone-600">
+                <span>Delivery fee</span>
+                <span>{deliveryFee === 0 ? "Free" : `₹${deliveryFee}`}</span>
+              </div>
+              <div className="flex justify-between text-xs text-stone-600">
+                <span>GST / taxes (5%)</span>
+                <span>₹{taxes}</span>
+              </div>
+              <div className="flex justify-between text-sm font-semibold text-stone-900 border-t border-stone-100 pt-2">
+                <span>Total</span>
+                <span>₹{cart.total}</span>
+              </div>
             </div>
+            {cart.total > 2000 && (
+              <div className="mt-2 rounded-lg border border-amber-200 bg-amber-50 p-2 text-xs text-amber-800">
+                Orders above ₹2,000 need an explicit secondary confirmation before placing.
+              </div>
+            )}
           </>
         )}
       </div>
@@ -65,7 +104,9 @@ export function CartSidebar({ cart, order }: Props) {
               className={`rounded-full px-2 py-0.5 text-[11px] font-semibold ${
                 order.status === "CANCELLED"
                   ? "bg-red-100 text-red-700"
-                  : "bg-emerald-100 text-emerald-800"
+                  : order.status === "DELIVERED"
+                  ? "bg-emerald-100 text-emerald-800"
+                  : "bg-stone-100 text-stone-600"
               }`}
             >
               {order.status}
@@ -80,14 +121,10 @@ export function CartSidebar({ cart, order }: Props) {
                 return (
                   <li
                     key={step}
-                    className={`flex items-center gap-2 text-xs ${
-                      done ? "font-medium text-stone-900" : "text-stone-400"
-                    }`}
+                    className={`flex items-center gap-2 text-xs ${done ? "font-medium text-stone-900" : "text-stone-400"}`}
                   >
                     <span
-                      className={`h-2 w-2 rounded-full ${
-                        done ? "bg-emerald-500" : "bg-stone-200"
-                      }`}
+                      className={`h-2 w-2 rounded-full ${done ? "bg-emerald-500" : "bg-stone-200"}`}
                     />
                     {step.replace(/_/g, " ")}
                   </li>
