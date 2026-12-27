@@ -2,11 +2,11 @@
 
 Production-style food-delivery commerce platform with a remote **Streamable HTTP MCP server** (`/mcp` and `/mcp/`), deterministic code-level safety guardrails, and a streaming **Genie** web agent (English & Hinglish).
 
-> **Live deployment (placeholders — fill in after deploying):**
-> - Frontend (Vercel): `https://<your-frontend>.vercel.app`
-> - Backend API & MCP (Render): `https://<your-backend>.onrender.com`
-> - MCP endpoint: `https://<your-backend>.onrender.com/mcp` (or `/mcp/`)
-> - Health check: `https://<your-backend>.onrender.com/health`
+> **Live deployment:**
+> - Frontend (Vercel): `https://twiggy-genie-theta-seven.vercel.app/`
+> - Backend API & MCP (Render): `https://twiggy-genie-j4c4.onrender.com`
+> - MCP endpoint: `https://twiggy-genie-j4c4.onrender.com/mcp`
+> - Health check: `https://twiggy-genie-j4c4.onrender.com/health`
 
 ---
 
