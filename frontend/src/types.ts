@@ -76,6 +76,57 @@ export type SSEEvent =
     }
   | { type: "error"; message: string };
 
+// ---------- Phase 7 Extras ----------
+
+export interface OrderItem {
+  dish_id: string;
+  name: string;
+  unit_price: number;
+  quantity: number;
+}
+
+export interface OrderHistoryItem {
+  id: string;
+  restaurant_id: string;
+  restaurant_name: string;
+  status: string;
+  subtotal: number;
+  delivery_fee: number;
+  taxes: number;
+  total: number;
+  eta_minutes: number;
+  placed_at: string;
+  cancelled_at: string | null;
+  items: OrderItem[];
+}
+
+export interface ReorderResult {
+  cart: CartState;
+  added: string[];
+  skipped: Array<{ dish_id: string; name: string; reason: string }>;
+}
+
+export interface FavoriteItem {
+  id: string;
+  kind: "restaurant" | "dish" | string;
+  target_id: string;
+  name: string;
+  subtitle?: string | null;
+  is_open?: boolean | null;
+}
+
+export interface RecFilters {
+  cuisine?: string;
+  max_price?: number;
+  min_rating?: number;
+  max_eta?: number;
+  max_spice?: number;
+  veg_only?: boolean;
+  q?: string;
+}
+
+export type ToastKind = "info" | "success" | "error";
+
 // ---------- Group Ordering Types ----------
 
 export interface GroupParticipantInfo {
@@ -131,6 +182,7 @@ export interface GreetingResponse {
 export interface RecommendedDish {
   dish_id: string;
   name: string;
+  restaurant_id?: string;
   restaurant_name: string;
   cuisine?: string;
   price: number;
@@ -140,4 +192,6 @@ export interface RecommendedDish {
   jain_friendly?: boolean;
   allergens?: string[];
   eta_minutes?: number;
+  order_count?: number;
+  last_quantity?: number;
 }

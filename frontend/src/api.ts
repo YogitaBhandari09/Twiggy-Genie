@@ -1,10 +1,14 @@
 import type {
   CartState,
   EvalProfile,
+  FavoriteItem,
   GroupCartState,
   GreetingResponse,
+  OrderHistoryItem,
   OrderState,
+  RecFilters,
   RecommendedDish,
+  ReorderResult,
   SSEEvent,
 } from "./types";
 
@@ -224,10 +228,122 @@ export async function placeGroupOrder(token: string, groupId: string, confirmati
   return await res.json();
 }
 
-export async function fetchRecommendations(token: string): Promise<RecommendedDish[]> {
-  const res = await fetch(`${API_BASE}/api/recommendations`, {
+export async function fetchRecommendations(token: string, filters?: RecFilters): Promise<RecommendedDish[]> {
+  const params = new URLSearchParams();
+  if (filters) {
+    if (filters.cuisine) params.set("cuisine", filters.cuisine);
+    if (filters.max_price !== undefined) params.set("max_price", String(filters.max_price));
+    if (filters.min_rating !== undefined) params.set("min_rating", String(filters.min_rating));
+    if (filters.max_eta !== undefined) params.set("max_eta", String(filters.max_eta));
+    if (filters.max_spice !== undefined) params.set("max_spice", String(filters.max_spice));
+    if (filters.veg_only) params.set("veg_only", "true");
+    if (filters.q) params.set("q", filters.q);
+  }
+  const qs = params.toString();
+  const res = await fetch(`${API_BASE}/api/recommendations${qs ? `?${qs}` : ""}`, {
     headers: { Authorization: `Bearer ${token}` },
   });
   if (!res.ok) return [];
   return (await res.json()) as RecommendedDish[];
+}
+
+/** Extract a friendly inline message from an API error response. */
+export async function readApiError(res: Response, fallback: string): Promise<string> {
+  try {
+    const data = await res.json();
+    const detail = data?.detail;
+    if (typeof detail === "string") return detail;
+    if (detail && typeof detail === "object" && typeof detail.message === "string") return detail.message;
+    if (typeof data?.message === "string") return data.message;
+  } catch {
+    /* ignore parse failure */
+  }
+  return `${fallback} (HTTP ${res.status})`;
+}
+
+/** ---------- Cart mutations (Phase 7 live cart controls) ---------- */
+
+export async function addCartItem(token: string, dishId: string, quantity = 1): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/cart/items`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ dish_id: dishId, quantity }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not add item"));
+  return (await res.json()) as CartState;
+}
+
+export async function updateCartItem(token: string, dishId: string, quantity: number): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/cart/items/${encodeURIComponent(dishId)}`, {
+    method: "PATCH",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ quantity }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not update cart item"));
+  return (await res.json()) as CartState;
+}
+
+export async function deleteCartItem(token: string, dishId: string): Promise<CartState> {
+  const res = await fetch(`${API_BASE}/api/cart/items/${encodeURIComponent(dishId)}`, {
+    method: "DELETE",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not remove item"));
+  return (await res.json()) as CartState;
+}
+
+/** ---------- Order history, reorder, usual, favorites ---------- */
+
+export async function fetchOrderHistory(token: string): Promise<OrderHistoryItem[]> {
+  const res = await fetch(`${API_BASE}/api/orders`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return (await res.json()) as OrderHistoryItem[];
+}
+
+export async function reorderOrder(token: string, orderId: string): Promise<ReorderResult> {
+  const res = await fetch(`${API_BASE}/api/orders/${encodeURIComponent(orderId)}/reorder`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not reorder"));
+  return (await res.json()) as ReorderResult;
+}
+
+export async function fetchUsual(token: string): Promise<RecommendedDish[]> {
+  const res = await fetch(`${API_BASE}/api/orders/usual`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return (await res.json()) as RecommendedDish[];
+}
+
+export async function fetchFavorites(token: string): Promise<FavoriteItem[]> {
+  const res = await fetch(`${API_BASE}/api/favorites`, {
+    headers: { Authorization: `Bearer ${token}` },
+  });
+  if (!res.ok) return [];
+  return (await res.json()) as FavoriteItem[];
+}
+
+export async function addFavorite(token: string, kind: "restaurant" | "dish", targetId: string): Promise<FavoriteItem> {
+  const res = await fetch(`${API_BASE}/api/favorites`, {
+    method: "POST",
+    headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+    body: JSON.stringify({ kind, target_id: targetId }),
+  });
+  if (!res.ok) throw new Error(await readApiError(res, "Could not save favorite"));
+  return (await res.json()) as FavoriteItem;
+}
+
+export async function removeFavorite(token: string, kind: string, targetId: string): Promise<void> {
+  const res = await fetch(
+    `${API_BASE}/api/favorites/${encodeURIComponent(kind)}/${encodeURIComponent(targetId)}`,
+    {
+      method: "DELETE",
+      headers: { Authorization: `Bearer ${token}` },
+    }
+  );
+  if (!res.ok) throw new Error(await readApiError(res, "Could not remove favorite"));
 }

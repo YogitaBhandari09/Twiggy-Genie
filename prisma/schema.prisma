@@ -59,6 +59,7 @@ model User {
   groupOrders   GroupOrder[] @relation("GroupOrderOwner")
   participants  GroupParticipant[]
   groupCartItems GroupCartItem[] @relation("GroupCartItemUser")
+  favorites     Favorite[]
 
   @@index([isEvalUser])
   @@map("users")
@@ -315,6 +316,21 @@ model GroupCartItem {
   @@unique([groupId, userId, dishId])
   @@index([groupId])
   @@map("group_cart_items")
+}
+
+// Per-user saved restaurants/dishes (Phase 7 extras)
+model Favorite {
+  id        String   @id @default(cuid())
+  userId    String   @map("user_id")
+  kind      String   // "restaurant" | "dish"
+  targetId  String   @map("target_id")
+  createdAt DateTime @default(now()) @map("created_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@unique([userId, kind, targetId])
+  @@index([userId])
+  @@map("favorites")
 }
 
 // Also add group_orders relation to Restaurant

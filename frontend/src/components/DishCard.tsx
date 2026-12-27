@@ -14,9 +14,11 @@ export interface DishCardProps {
     allergens?: string[];
     eta_minutes?: number;
   };
-  onAdd: (dishId: string) => void;
+  onAdd: (dishId: string) => void | Promise<boolean>;
   adding?: boolean;
   added?: boolean;
+  isFavorite?: boolean;
+  onToggleFavorite?: (dishId: string) => void;
 }
 
 const CUISINE_ICONS: Record<string, string> = {
@@ -62,27 +64,9 @@ function CuisineIcon({ cuisine }: { cuisine: string | undefined }) {
   );
 }
 
-export interface DishCardProps {
-  dish: {
-    dish_id: string;
-    name: string;
-    restaurant_name: string;
-    cuisine?: string;
-    price: number;
-    rating: number;
-    spice_level?: number;
-    veg_type?: string;
-    jain_friendly?: boolean;
-    allergens?: string[];
-    eta_minutes?: number;
-  };
-  onAdd: (dishId: string) => void;
-  adding?: boolean;
-  added?: boolean;
-}
-
-export function DishCard({ dish, onAdd, adding, added }: DishCardProps) {
+export function DishCard({ dish, onAdd, adding, added, isFavorite, onToggleFavorite }: DishCardProps) {
   const [addedLocally, setAddedLocally] = useState(!!added);
+  const [busyLocally, setBusyLocally] = useState(false);
   const vegTag = dish.veg_type || "veg";
   const tags: Array<{ label: string; color: string }> = [];
   if (dish.jain_friendly) tags.push({ label: "Jain", color: "bg-emerald-100 text-emerald-700" });
@@ -94,18 +78,31 @@ export function DishCard({ dish, onAdd, adding, added }: DishCardProps) {
   }
   if (dish.spice_level && dish.spice_level >= 4) tags.push({ label: "Spicy", color: "bg-orange-100 text-orange-700" });
 
+  const disabled = adding || busyLocally || addedLocally;
+
   return (
     <article className="dish-card group">
       <div className="flex flex-col gap-2">
         <div className="dish-card-img relative">
           <CuisineIcon cuisine={dish.cuisine} />
+          {onToggleFavorite && (
+            <button
+              type="button"
+              onClick={() => onToggleFavorite(dish.dish_id)}
+              className={`absolute right-1 top-1 rounded-full px-1.5 py-0.5 text-[11px] leading-none ${
+                isFavorite ? "bg-amber-100 text-amber-700" : "bg-white/80 text-stone-400 hover:text-amber-600"
+              }`}
+              aria-label={isFavorite ? `Remove ${dish.name} from favorites` : `Save ${dish.name} to favorites`}
+              title={isFavorite ? "Remove from favorites" : "Save to favorites"}
+            >
+              {isFavorite ? "*" : "+"}
+            </button>
+          )}
         </div>
         <div className="flex items-start justify-between gap-2">
           <div className="flex-1 min-w-0">
             <h3 className="font-semibold text-stone-900 leading-tight">{dish.name}</h3>
-            <p className="text-[10px] text-stone-500 leading-tight">
-              {dish.restaurant_name}
-            </p>
+            <p className="text-[10px] text-stone-500 leading-tight">{dish.restaurant_name}</p>
             <div className="mt-1 flex flex-wrap gap-1">
               {tags.map((t, i) => (
                 <span key={i} className={`rounded-full px-1.5 py-0.5 text-[9px] font-medium ${t.color}`}>
@@ -123,18 +120,22 @@ export function DishCard({ dish, onAdd, adding, added }: DishCardProps) {
         </div>
         <button
           type="button"
-          disabled={adding || addedLocally}
-          onClick={() => {
-            onAdd(dish.dish_id);
-            setAddedLocally(true);
+          disabled={disabled}
+          onClick={async () => {
+            setBusyLocally(true);
+            try {
+              const ok = await onAdd(dish.dish_id);
+              if (ok !== false) setAddedLocally(true);
+            } finally {
+              setBusyLocally(false);
+            }
           }}
           className={`w-full mt-2 rounded-lg border px-2.5 py-1.5 text-xs font-medium transition ${
-            adding || addedLocally
-              ? "bg-stone-100 text-stone-400 cursor-not-allowed"
-              : "bg-orange-500 text-white hover:bg-orange-500/90"
+            disabled ? "bg-stone-100 text-stone-400 cursor-not-allowed" : "bg-orange-500 text-white hover:bg-orange-500/90"
           }`}
+          aria-label={`Add ${dish.name} to cart`}
         >
-          {adding ? "Adding…" : addedLocally ? "Added ✓" : "Add"}
+          {adding || busyLocally ? "Adding..." : addedLocally ? "Added" : "Add to Cart"}
         </button>
       </div>
     </article>

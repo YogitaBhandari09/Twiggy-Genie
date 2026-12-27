@@ -1,25 +1,36 @@
-import { useCallback, useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  addCartItem,
+  addFavorite,
+  deleteCartItem,
   fetchCart,
   fetchEvalToken,
+  fetchFavorites,
   fetchGreeting,
   fetchOrder,
   fetchRecommendations,
+  fetchRestaurants,
+  removeFavorite,
   streamChat,
+  updateCartItem,
 } from "./api";
 import { CartSidebar } from "./components/CartSidebar";
 import { DishCard } from "./components/DishCard";
 import { GroupPanel } from "./components/GroupPanel";
+import { OrderHistoryPanel } from "./components/OrderHistoryPanel";
 import { ProfileBar } from "./components/ProfileBar";
 import { ToolTrace } from "./components/ToolTrace";
-import VoiceControl, { LANG_OPTIONS } from "./components/VoiceControl";
+import VoiceControl from "./components/VoiceControl";
 import type {
   CartState,
   ChatMessage,
   EvalProfile,
+  FavoriteItem,
   GreetingResponse,
   OrderState,
+  RecFilters,
   RecommendedDish,
+  ToastKind,
   ToolTraceItem,
 } from "./types";
 
@@ -31,9 +42,21 @@ const DEFAULT_PROFILE: EvalProfile = {
 };
 
 const STARTER_PROMPTS = [
-  "kuch spicy veg dikhao under 350 rupees, jaldi chahiye",
-  "Suggest a high-rated South Indian option",
-  "What is in my cart right now?",
+  "Find lunch under ₹300",
+  "Something spicy",
+  "Best veg nearby",
+  "Jain-friendly options",
+  "Suitable for today's weather",
+  "Order my usual",
+];
+
+type SidebarTab = "cart" | "group" | "tracking" | "orders";
+
+const SIDEBAR_TABS: Array<{ id: SidebarTab; label: string }> = [
+  { id: "cart", label: "Cart" },
+  { id: "group", label: "Group" },
+  { id: "tracking", label: "Track" },
+  { id: "orders", label: "Orders" },
 ];
 
 function SimpleMarkdown({ text }: { text: string }) {
@@ -81,11 +104,40 @@ export default function App() {
   const [greeting, setGreeting] = useState<GreetingResponse | null>(null);
   const [recommendations, setRecommendations] = useState<RecommendedDish[]>([]);
   const [recsLoaded, setRecsLoaded] = useState(false);
-  const [sidebarTab, setSidebarTab] = useState<"cart" | "group" | "tracking">("cart");
+  const [recsLoading, setRecsLoading] = useState(false);
+  const [favorites, setFavorites] = useState<FavoriteItem[]>([]);
+  const [openRestaurants, setOpenRestaurants] = useState<Array<{ id: string; name: string; is_open: boolean }>>([]);
+  const [sidebarTab, setSidebarTab] = useState<SidebarTab>("cart");
+  const [cartBusy, setCartBusy] = useState<string | null>(null);
+  const [historyVersion, setHistoryVersion] = useState(0);
+  const [toast, setToast] = useState<{ id: number; message: string; kind: ToastKind } | null>(null);
+
+  // Advanced discovery filters
+  const [cuisineFilter, setCuisineFilter] = useState("");
+  const [maxPrice, setMaxPrice] = useState("");
+  const [maxSpice, setMaxSpice] = useState("");
+  const [minRating, setMinRating] = useState("");
+  const [maxEta, setMaxEta] = useState("");
+  const [vegOnly, setVegOnly] = useState(false);
+
   const inputRef = useRef<HTMLInputElement>(null);
   const bottomRef = useRef<HTMLDivElement>(null);
   const voiceRef = useRef<any>(null);
+  const toastTimer = useRef<number | null>(null);
+  const lastOrderStatusRef = useRef<{ id: string; status: string } | null>(null);
   const [voiceLang, setVoiceLang] = useState<"en-IN" | "hi-IN" | "en-US">("en-IN");
+
+  const showToast = useCallback((message: string, kind: ToastKind = "info") => {
+    setToast({ id: Date.now(), message, kind });
+    if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToast(null), 4500);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (toastTimer.current) window.clearTimeout(toastTimer.current);
+    };
+  }, []);
 
   const initSession = async (nextProfile: EvalProfile) => {
     setInitializing(true);
@@ -93,7 +145,10 @@ export default function App() {
     setCart({ items: [], total: 0 });
     setOrder(null);
     setGreeting(null);
+    setFavorites([]);
     setRecsLoaded(false);
+    setRecommendations([]);
+    lastOrderStatusRef.current = null;
     const newSession = `web_${Date.now()}`;
     setSessionId(newSession);
 
@@ -111,14 +166,6 @@ export default function App() {
           traces: [],
         },
       ]);
-      // Load personalized recommendations (real catalogue data)
-      try {
-        const recs = await fetchRecommendations(freshToken);
-        setRecommendations(recs);
-      } catch {
-        /* non-fatal */
-      }
-      setRecsLoaded(true);
     } catch (err) {
       setMessages([
         {
@@ -161,15 +208,123 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
-  // Poll active order status so the live tracker updates through the simulator stages
+  const recFilters = useMemo<RecFilters>(
+    () => ({
+      cuisine: cuisineFilter.trim() || undefined,
+      max_price: maxPrice ? Number(maxPrice) : undefined,
+      max_spice: maxSpice !== "" ? Number(maxSpice) : undefined,
+      min_rating: minRating !== "" ? Number(minRating) : undefined,
+      max_eta: maxEta !== "" ? Number(maxEta) : undefined,
+      veg_only: vegOnly || undefined,
+    }),
+    [cuisineFilter, maxPrice, maxSpice, minRating, maxEta, vegOnly]
+  );
+
+  // Load filtered recommendations whenever token or filters change
   useEffect(() => {
-    if (!token || !order || ["DELIVERED", "CANCELLED"].includes(order.status)) return;
+    if (!token) return;
+    let cancelled = false;
+    setRecsLoading(true);
+    fetchRecommendations(token, recFilters)
+      .then((recs) => {
+        if (!cancelled) setRecommendations(recs);
+      })
+      .catch(() => {
+        if (!cancelled) setRecommendations([]);
+      })
+      .finally(() => {
+        if (!cancelled) {
+          setRecsLoading(false);
+          setRecsLoaded(true);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, recFilters]);
+
+  // Load favorites for the active user
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetchFavorites(token)
+      .then((favs) => {
+        if (!cancelled) setFavorites(favs);
+      })
+      .catch(() => {
+        /* non-fatal */
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token]);
+
+  // Load open restaurants in the active city for the group-order picker
+  useEffect(() => {
+    if (!token) return;
+    let cancelled = false;
+    fetchRestaurants(token, profile.city)
+      .then((rests) => {
+        if (!cancelled) setOpenRestaurants(rests.filter((r) => r.is_open));
+      })
+      .catch(() => {
+        if (!cancelled) setOpenRestaurants([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [token, profile.city]);
+
+  // Poll active order status so the live tracker updates through the simulator stages
+  const activeOrderId = order?.id;
+  const activeOrderStatus = order?.status;
+  useEffect(() => {
+    if (!token || !activeOrderId || ["DELIVERED", "CANCELLED"].includes(activeOrderStatus ?? "")) return;
     const timer = setInterval(async () => {
-      const latest = await fetchOrder(token, order.id);
+      const latest = await fetchOrder(token, activeOrderId);
       if (latest) setOrder(latest);
     }, 4000);
     return () => clearInterval(timer);
-  }, [token, order]);
+  }, [token, activeOrderId, activeOrderStatus]);
+
+  // Toast on order status transitions + refresh order history
+  useEffect(() => {
+    if (!order) return;
+    const prev = lastOrderStatusRef.current;
+    if (!prev || prev.id !== order.id) {
+      lastOrderStatusRef.current = { id: order.id, status: order.status };
+      setHistoryVersion((v) => v + 1);
+      return;
+    }
+    if (prev.status !== order.status) {
+      lastOrderStatusRef.current = { id: order.id, status: order.status };
+      const latestEvent = order.events && order.events.length > 0 ? order.events[order.events.length - 1] : null;
+      const note = latestEvent?.note ? ` - ${latestEvent.note}` : "";
+      showToast(
+        `Order ${order.status.replace(/_/g, " ")}${note}`,
+        order.status === "CANCELLED" ? "error" : "success"
+      );
+      setHistoryVersion((v) => v + 1);
+    }
+  }, [order, showToast]);
+
+  const toggleFavorite = async (kind: "restaurant" | "dish", targetId: string) => {
+    if (!token) return;
+    const existing = favorites.find((f) => f.kind === kind && f.target_id === targetId);
+    try {
+      if (existing) {
+        await removeFavorite(token, kind, targetId);
+        setFavorites((prev) => prev.filter((f) => !(f.kind === kind && f.target_id === targetId)));
+        showToast("Removed from favorites", "info");
+      } else {
+        const fav = await addFavorite(token, kind, targetId);
+        setFavorites((prev) => [fav, ...prev.filter((f) => !(f.kind === kind && f.target_id === targetId))]);
+        showToast("Saved to favorites", "success");
+      }
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not update favorites", "error");
+    }
+  };
 
   const sendMessage = async (rawText: string) => {
     const text = rawText.trim();
@@ -250,6 +405,7 @@ export default function App() {
                 : m
             )
           );
+          showToast(event.message, "error");
         }
       });
     } catch (err) {
@@ -273,28 +429,84 @@ export default function App() {
     setOrder(null);
     setGroupIdFromUrl(null);
     window.history.replaceState({}, document.title, window.location.pathname);
+    setHistoryVersion((v) => v + 1);
   };
 
-  const addDishToCart = async (dishId: string) => {
-    if (!token) return;
+  const addDishToCart = async (dishId: string): Promise<boolean> => {
+    if (!token) return false;
     try {
-      await fetch(`${import.meta.env.VITE_API_BASE_URL || "http://127.0.0.1:8000"}`.replace(/\/+$/, "") + `/api/cart/items`, {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${token}`,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ dish_id: dishId, quantity: 1 }),
-      });
-      void fetchCart(token).then(setCart);
-    } catch {
-      /* non-fatal; UI reflects on next cart fetch */
+      const next = await addCartItem(token, dishId, 1);
+      setCart(next);
+      showToast("Added to cart", "success");
+      return true;
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not add item", "error");
+      return false;
     }
   };
 
-  const weatherPill = greeting?.weather
-    ? `${greeting.weather.description}, ${greeting.weather.temperature_c}°C`
-    : null;
+  const handleQuantityChange = async (dishId: string, quantity: number) => {
+    if (!token || cartBusy) return;
+    setCartBusy(dishId);
+    try {
+      const next = await updateCartItem(token, dishId, quantity);
+      setCart(next);
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not update quantity", "error");
+    } finally {
+      setCartBusy(null);
+    }
+  };
+
+  const handleRemoveFromCart = async (dishId: string) => {
+    if (!token || cartBusy) return;
+    setCartBusy(dishId);
+    try {
+      const next = await deleteCartItem(token, dishId);
+      setCart(next);
+      showToast("Item removed from cart", "info");
+    } catch (err) {
+      showToast(err instanceof Error ? err.message : "Could not remove item", "error");
+    } finally {
+      setCartBusy(null);
+    }
+  };
+
+  const clearFilters = () => {
+    setCuisineFilter("");
+    setMaxPrice("");
+    setMaxSpice("");
+    setMinRating("");
+    setMaxEta("");
+    setVegOnly(false);
+  };
+
+  const hasActiveFilters =
+    cuisineFilter.trim() !== "" ||
+    maxPrice !== "" ||
+    maxSpice !== "" ||
+    minRating !== "" ||
+    maxEta !== "" ||
+    vegOnly;
+
+  const favoriteDishIds = useMemo(
+    () => new Set(favorites.filter((f) => f.kind === "dish").map((f) => f.target_id)),
+    [favorites]
+  );
+
+  const tabClass = (tab: SidebarTab) =>
+    `flex-1 py-2 text-[11px] font-medium transition border-b-2 ${
+      sidebarTab === tab
+        ? "border-orange-500 text-orange-700 bg-orange-50"
+        : "border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50"
+    }`;
+
+  const toastClass =
+    toast?.kind === "error"
+      ? "border-red-200 bg-red-50 text-red-800"
+      : toast?.kind === "success"
+      ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+      : "border-stone-200 bg-white text-stone-800";
 
   return (
     <div className="flex min-h-screen flex-col mobile-no-overflow">
@@ -308,17 +520,125 @@ export default function App() {
         />
       </header>
 
+      {/* In-app toast for order status / cart / favorites */}
+      {toast && (
+        <div
+          className="fixed bottom-4 right-4 z-50 max-w-xs rounded-xl border px-4 py-2.5 text-xs font-medium shadow-lg"
+          role="status"
+          aria-live="polite"
+        >
+          <div className={`flex items-start gap-2 ${toastClass} rounded-xl`}>
+            <span className="flex-1">{toast.message}</span>
+            <button
+              type="button"
+              onClick={() => setToast(null)}
+              className="text-[11px] opacity-60 hover:opacity-100"
+              aria-label="Dismiss notification"
+            >
+              x
+            </button>
+          </div>
+        </div>
+      )}
+
       <main className="mx-auto flex w-full max-w-7xl flex-1 flex-col gap-4 p-4 lg:flex-row">
         {/* Chat column */}
         <section className="flex flex-1 flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
           {/* Recommended for you */}
           <div className="border-b border-stone-100 bg-white/80 backdrop-blur sticky top-0 px-4 pt-3 pb-2 z-10">
-            <h3 className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
-              <span className="text-orange-500">*</span> Recommended for you
-            </h3>
+            <div className="flex items-center justify-between gap-2">
+              <h3 className="text-xs font-semibold text-stone-900 flex items-center gap-1.5">
+                <span className="text-orange-500">*</span> Recommended for you
+              </h3>
+              {hasActiveFilters && (
+                <button
+                  type="button"
+                  onClick={clearFilters}
+                  className="rounded-md px-1.5 py-0.5 text-[10px] text-orange-600 hover:bg-orange-50"
+                >
+                  Clear filters
+                </button>
+              )}
+            </div>
+            {/* Advanced discovery filters */}
+            <div className="flex flex-wrap items-center gap-1.5 py-1.5" role="group" aria-label="Filter recommendations">
+              <input
+                type="text"
+                value={cuisineFilter}
+                onChange={(e) => setCuisineFilter(e.target.value)}
+                placeholder="Cuisine"
+                className="w-20 rounded-md border border-stone-200 px-1.5 py-0.5 text-[10px] outline-none focus:border-orange-400"
+                aria-label="Filter by cuisine"
+              />
+              <select
+                value={maxPrice}
+                onChange={(e) => setMaxPrice(e.target.value)}
+                className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[10px] outline-none focus:border-orange-400"
+                aria-label="Filter by maximum price"
+              >
+                <option value="">Any price</option>
+                <option value="200">Under ₹200</option>
+                <option value="300">Under ₹300</option>
+                <option value="500">Under ₹500</option>
+              </select>
+              <select
+                value={maxSpice}
+                onChange={(e) => setMaxSpice(e.target.value)}
+                className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[10px] outline-none focus:border-orange-400"
+                aria-label="Filter by spice level"
+              >
+                <option value="">Any spice</option>
+                <option value="2">Mild</option>
+                <option value="3">Medium</option>
+                <option value="4">Spicy</option>
+              </select>
+              <select
+                value={minRating}
+                onChange={(e) => setMinRating(e.target.value)}
+                className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[10px] outline-none focus:border-orange-400"
+                aria-label="Filter by minimum rating"
+              >
+                <option value="">Any rating</option>
+                <option value="4">4.0+</option>
+                <option value="4.5">4.5+</option>
+              </select>
+              <select
+                value={maxEta}
+                onChange={(e) => setMaxEta(e.target.value)}
+                className="rounded-md border border-stone-200 bg-white px-1.5 py-0.5 text-[10px] outline-none focus:border-orange-400"
+                aria-label="Filter by maximum ETA"
+              >
+                <option value="">Any ETA</option>
+                <option value="30">Under 30 min</option>
+                <option value="45">Under 45 min</option>
+              </select>
+              <label className="flex items-center gap-1 text-[10px] text-stone-600">
+                <input
+                  type="checkbox"
+                  checked={vegOnly}
+                  onChange={(e) => setVegOnly(e.target.checked)}
+                  className="h-3 w-3 accent-orange-500"
+                />
+                Veg only
+              </label>
+            </div>
             <div className="flex gap-2 overflow-x-auto py-1 scrollbar-hide">
-              {recsLoaded ? recommendations.length === 0 ? (
-                <p className="text-xs text-stone-400">No matching dishes right now.</p>
+              {recsLoading || !recsLoaded ? (
+                <div className="flex gap-2">
+                  {[1, 2, 3].map((i) => (
+                    <div key={i} className="dish-card">
+                      <div className="dish-card-img">
+                        <div className="skeleton w-full h-full rounded-full" />
+                      </div>
+                      <div className="skeleton-title"></div>
+                      <div className="skeleton-text w-1/2 mt-1"></div>
+                    </div>
+                  ))}
+                </div>
+              ) : recommendations.length === 0 ? (
+                <p className="text-xs text-stone-400">
+                  No matching dishes right now{hasActiveFilters ? " — try clearing filters." : "."}
+                </p>
               ) : (
                 recommendations.map((d) => (
                   <DishCard
@@ -337,20 +657,10 @@ export default function App() {
                       eta_minutes: d.eta_minutes,
                     }}
                     onAdd={addDishToCart}
+                    isFavorite={favoriteDishIds.has(d.dish_id)}
+                    onToggleFavorite={(dishId) => void toggleFavorite("dish", dishId)}
                   />
                 ))
-              ) : (
-                <div className="flex gap-2">
-                  {[1, 2, 3].map((i) => (
-                    <div key={i} className="dish-card">
-                      <div className="dish-card-img">
-                        <div className="skeleton w-full h-full rounded-full" />
-                      </div>
-                      <div className="skeleton-title"></div>
-                      <div className="skeleton-text w-1/2 mt-1"></div>
-                    </div>
-                  ))}
-                </div>
               )}
             </div>
           </div>
@@ -408,7 +718,7 @@ export default function App() {
                   key={prompt}
                   type="button"
                   onClick={() => void sendMessage(prompt)}
-                  className="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs text-stone-700 hover:border-saffron-400 hover:text-orange-700"
+                  className="rounded-full border border-stone-300 bg-white px-3 py-1 text-xs text-stone-700 hover:border-orange-400 hover:text-orange-700"
                 >
                   {prompt}
                 </button>
@@ -452,6 +762,7 @@ export default function App() {
                   value={voiceLang}
                   onChange={(e) => setVoiceLang(e.target.value as "en-IN" | "hi-IN" | "en-US")}
                   className="rounded-md border border-stone-300 bg-white px-1.5 py-1 text-[10px] outline-none"
+                  aria-label="Voice language"
                 >
                   {[
                     { value: "en-IN" as const, label: "English" },
@@ -476,50 +787,39 @@ export default function App() {
           </form>
         </section>
 
-        {/* Right sidebar: Cart / Group / Tracking */}
+        {/* Right sidebar: Cart / Group / Tracking / Orders */}
         <div className="lg:w-72 lg:shrink-0 flex flex-col gap-4">
-          <div className="flex gap-1 border-b border-stone-200 pb-1">
-            <button
-              type="button"
-              onClick={() => setSidebarTab("cart")}
-              className={`flex-1 py-2 text-xs font-medium transition border-b-2 ${
-                sidebarTab === "cart"
-                  ? "border-orange-500 text-orange-700 bg-orange-50"
-                  : "border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50"
-              }`}
-            >
-              Cart
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarTab("group")}
-              className={`flex-1 py-2 text-xs font-medium transition border-b-2 ${
-                sidebarTab === "group"
-                  ? "border-orange-500 text-orange-700 bg-orange-50"
-                  : "border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50"
-              }`}
-            >
-              Group
-            </button>
-            <button
-              type="button"
-              onClick={() => setSidebarTab("tracking")}
-              className={`flex-1 py-2 text-xs font-medium transition border-b-2 ${
-                sidebarTab === "tracking"
-                  ? "border-orange-500 text-orange-700 bg-orange-50"
-                  : "border-transparent text-stone-500 hover:text-stone-700 hover:bg-stone-50"
-              }`}
-            >
-              Tracking
-            </button>
+          <div className="flex gap-1 border-b border-stone-200 pb-1" role="tablist" aria-label="Order panels">
+            {SIDEBAR_TABS.map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={sidebarTab === tab.id}
+                onClick={() => setSidebarTab(tab.id)}
+                className={tabClass(tab.id)}
+              >
+                {tab.label}
+              </button>
+            ))}
           </div>
-          {sidebarTab === "cart" && <CartSidebar cart={cart} order={order} />}
+          {sidebarTab === "cart" && (
+            <CartSidebar
+              cart={cart}
+              order={order}
+              budget={profile.budget}
+              busyDishId={cartBusy}
+              onQuantityChange={(dishId, qty) => void handleQuantityChange(dishId, qty)}
+              onRemove={(dishId) => void handleRemoveFromCart(dishId)}
+            />
+          )}
           {sidebarTab === "group" && (
             <GroupPanel
               token={token}
               groupId={groupIdFromUrl}
               cartRestaurantId={cart.restaurant_id ?? null}
               cartRestaurantName={cart.restaurant_name ?? null}
+              openRestaurants={openRestaurants}
               onGroupPlaced={handleGroupPlaced}
             />
           )}
@@ -535,7 +835,7 @@ export default function App() {
                     ? "rounded-full px-2 py-0.5 text-[11px] font-semibold bg-emerald-100 text-emerald-800"
                     : "rounded-full px-2 py-0.5 text-[11px] font-semibold bg-stone-100 text-stone-600"}
                 >
-                  {order.status}
+                  {order.status.replace(/_/g, " ")}
                 </span>
               </div>
               {order.status !== "CANCELLED" && (
@@ -576,10 +876,20 @@ export default function App() {
           {sidebarTab === "tracking" && !order && (
             <div className="rounded-2xl border border-stone-200 bg-white p-4 shadow-sm flex flex-col items-center justify-center py-10 text-center">
               <div className="w-10 h-10 rounded-full bg-stone-100 flex items-center justify-center mb-2">
-                <span className="text-stone-400 text-xs">*</span>
+                <span className="text-stone-400 text-xs font-semibold">Track</span>
               </div>
               <p className="text-xs text-stone-500">No active order. Place one to track it live.</p>
             </div>
+          )}
+          {sidebarTab === "orders" && (
+            <OrderHistoryPanel
+              token={token}
+              favorites={favorites}
+              onToggleFavorite={(kind, targetId) => void toggleFavorite(kind, targetId)}
+              onCartUpdated={setCart}
+              onToast={showToast}
+              refreshKey={String(historyVersion)}
+            />
           )}
         </div>
       </main>

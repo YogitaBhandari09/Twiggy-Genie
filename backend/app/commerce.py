@@ -3,6 +3,7 @@ import hashlib
 import json
 import math
 import secrets
+import time
 from datetime import datetime, timedelta, timezone
 from typing import Any
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -277,18 +278,31 @@ def search_restaurants(
 def recommendations(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db),
+    cuisine: str | None = Query(default=None, max_length=50),
+    max_price: int | None = Query(default=None, ge=1, le=100000),
+    min_rating: float | None = Query(default=None, ge=0, le=5),
+    max_eta: int | None = Query(default=None, ge=1, le=240),
+    max_spice: int | None = Query(default=None, ge=0, le=5),
+    veg_only: bool = Query(default=False),
+    q: str | None = Query(default=None, max_length=60),
 ) -> list[dict[str, Any]]:
     """Weather + time-of-day aware dish recommendations backed by real catalogue data.
 
     Every recommendation is filtered through the deterministic guardrails
     (open restaurant, user diet, user allergens) so Gemini never needs to
-    invent or validate anything. Returns compact dish cards for the UI.
+    invent or validate anything. Optional query params add advanced discovery
+    filters (cuisine, max price, spice, rating, ETA, veg-only, text search).
+    Returns compact dish cards for the UI.
     """
+    from app.agent import get_time_of_day_context
     from app.context import get_weather_context, time_of_day_categories, weather_based_categories
 
-    # Cache recommendations per user for a short TTL (read-heavy endpoint)
+    # Cache recommendations per user + filter set for a short TTL (read-heavy endpoint)
     now = time.time()
-    cache_key = f"{current_user.id}:{current_user.city}"
+    cuisine_l = cuisine.strip().lower() if cuisine else None
+    q_l = q.strip().lower() if q else None
+    filter_key = f"{cuisine_l}|{max_price}|{min_rating}|{max_eta}|{max_spice}|{veg_only}|{q_l}"
+    cache_key = f"{current_user.id}:{current_user.city}:{filter_key}"
     cached = _RECS_CACHE.get(cache_key)
     if cached and cached[0] > now:
         return cached[1]
@@ -312,6 +326,8 @@ def recommendations(
 
     cards: list[dict[str, Any]] = []
     for r in restaurants:
+        if cuisine_l and cuisine_l not in (r.cuisine or "").lower():
+            continue
         dist_km = haversine_km(u_lat, u_lng, r.lat, r.lng)
         for d in r.dishes:
             # Guardrails: diet + allergens (deterministic, server-side)
@@ -319,6 +335,20 @@ def recommendations(
                 check_diet(d.name, d.veg_type, d.jain_friendly, current_user.diet)
                 check_allergens(d.name, list(d.allergens or []), list(current_user.allergens or []))
             except HTTPException:
+                continue
+
+            if veg_only and d.veg_type != "veg":
+                continue
+            if max_price is not None and d.price > max_price:
+                continue
+            if min_rating is not None and d.rating < min_rating:
+                continue
+            if max_spice is not None and d.spice_level > max_spice:
+                continue
+            eta = d.prep_minutes + max(5, round(dist_km * 3))
+            if max_eta is not None and eta > max_eta:
+                continue
+            if q_l and q_l not in (d.name or "").lower() and q_l not in (r.name or "").lower() and q_l not in (r.cuisine or "").lower():
                 continue
 
             # Score by category match
@@ -343,7 +373,7 @@ def recommendations(
                     "rating": d.rating,
                     "spice_level": d.spice_level,
                     "prep_minutes": d.prep_minutes,
-                    "eta_minutes": d.prep_minutes + max(5, round(dist_km * 3)),
+                    "eta_minutes": eta,
                     "distance_km": round(dist_km, 1),
                     "score": score,
                     "description": sanitize_restaurant_text(d.name)[0],  # dish name is trusted-ish; still wrap

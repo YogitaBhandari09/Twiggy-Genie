@@ -10,6 +10,7 @@ from app.auth import router as auth_router
 from app.chat import router as chat_router
 from app.commerce import router as commerce_router
 from app.config import settings
+from app.extras import router as extras_router
 from app.groups import router as groups_router
 from app.mcp_server import mcp, mcp_http_app
 
@@ -118,6 +119,8 @@ app.add_middleware(NormalizeMCPPathMiddleware)
 app.add_middleware(RateLimitMiddleware)
 
 app.include_router(auth_router)
+# Extras is registered before commerce so `/api/orders/usual` is not captured by `/api/orders/{order_id}`.
+app.include_router(extras_router)
 app.include_router(commerce_router)
 app.include_router(chat_router)
 app.include_router(groups_router)

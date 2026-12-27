@@ -78,17 +78,26 @@
 - [x] Tests: 41/41 pass; frontend build clean
 - [x] Honest measurement note: no before/after live Gemini token runs were recorded in this pass because free-tier quota is limited; the changes are structural bounds (list/string caps, history cap, caches), not claimed latency numbers.
 
-## Phase 7: Practical Industry-Level Extras (IN PROGRESS)
-- [ ] Order History endpoint + UI (past orders with status & items)
-- [ ] Reorder button (re-validates open/diet/allergen guardrails on add)
-- [ ] "Your usual" preference memory from user's own past orders
-- [ ] Favorites (restaurants/dishes) persisted per user
-- [ ] Advanced filters in recommendations/discovery (cuisine, diet, max price, spice, min rating, max ETA)
-- [ ] Transparent checkout breakdown (already subtotal/delivery/GST/total) + ₹2,000+ warning
-- [ ] In-app toast on order status advance
-- [ ] Loading skeletons, friendly errors, ARIA polish
+## Phase 7: Practical Industry-Level Extras (DONE)
+- [x] Order History endpoint (`GET /api/orders`) + UI (Orders tab: status, items, totals, dates)
+- [x] Reorder button (`POST /api/orders/{id}/reorder`) — re-validates closed/diet/allergen guardrails against current profile, reports skipped items
+- [x] "Your usual" (`GET /api/orders/usual`) derived from own non-cancelled order history, guardrail-filtered, shown in Orders tab + starter prompt
+- [x] Favorites (`favorites` table, `GET/POST/DELETE /api/favorites`) per user; dish heart toggle on cards; restaurant favorite on past orders; favorites list in Orders tab
+- [x] Advanced filters on `/api/recommendations` (cuisine, max price, max spice, min rating, max ETA, veg only) + filter bar UI
+- [x] Transparent checkout breakdown (subtotal, delivery fee, 5% GST, total, ₹2,000+ warning) + remaining budget bar
+- [x] Functional cart qty +/-/remove wired to backend with pending/disabled states
+- [x] In-app toast for order status transitions, reorder, favorites, cart errors (aria-live)
+- [x] Loading skeletons, friendly inline errors, ARIA tablist/progressbar/labels
+- [x] Fixed Phase 3/6 `/api/recommendations` runtime bugs found during smoke test (missing `time` and `get_time_of_day_context` imports)
+- [x] Prisma schema `favorites` pushed to Neon additively (`npx prisma db push --skip-generate`)
+- [x] Tests: backend 41/41 pass; frontend `npm run build` clean
 
-## Phase 8: Adversarial Security Audit, Hidden-Test Hardening & Evals (PENDING)
+## Phase 8: Adversarial Security Audit, Hidden-Test Hardening & Evals (IN PROGRESS)
+- [ ] Audit & fix guardrail re-checks at place_order / group place_order
+- [ ] Atomic single-use confirmation consumption (WHERE used_at IS NULL)
+- [ ] Allergen alias/name defense & novel prompt-injection patterns
+- [ ] Offline adversarial pytest suite covering all hidden-test traps
+- [ ] Run ≥25 eval intents only if quota allows; report real numbers
 ## Phase 9: Zero-Paid-Service Requirement (PENDING)
 ## Phase 10: Docs (README.md, ARCHITECTURE.md, IMPLEMENTATION_STATUS.md) (PENDING)
 

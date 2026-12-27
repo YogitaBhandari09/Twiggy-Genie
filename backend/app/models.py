@@ -265,3 +265,15 @@ class GroupCartItem(Base):
     dish: Mapped["Dish"] = relationship()
 
     __table_args__ = (UniqueConstraint("group_id", "user_id", "dish_id", name="uq_group_cart_item"),)
+
+
+class Favorite(Base):
+    __tablename__ = "favorites"
+
+    id: Mapped[str] = mapped_column(String, primary_key=True, default=new_id)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    kind: Mapped[str] = mapped_column(String(20), nullable=False)  # "restaurant" | "dish"
+    target_id: Mapped[str] = mapped_column(String(64), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=utcnow, nullable=False)
+
+    __table_args__ = (UniqueConstraint("user_id", "kind", "target_id", name="uq_favorite"),)

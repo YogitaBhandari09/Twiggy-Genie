@@ -195,3 +195,45 @@ class OrderOut(BaseModel):
     cancelled_at: datetime | None
     items: list[OrderItemOut]
     events: list[OrderEventOut]
+
+
+# ---------- Phase 7 Extras: Order History, Reorder, Favorites ----------
+class OrderHistoryOut(BaseModel):
+    id: str
+    restaurant_id: str
+    restaurant_name: str
+    status: str
+    subtotal: int
+    delivery_fee: int
+    taxes: int
+    total: int
+    eta_minutes: int
+    placed_at: datetime
+    cancelled_at: datetime | None
+    items: list[OrderItemOut]
+
+
+class ReorderSkippedItem(BaseModel):
+    dish_id: str
+    name: str
+    reason: str
+
+
+class ReorderOut(BaseModel):
+    cart: CartOut
+    added: list[str]
+    skipped: list[ReorderSkippedItem]
+
+
+class FavoriteCreate(BaseModel):
+    kind: Literal["restaurant", "dish"]
+    target_id: str = Field(min_length=1, max_length=64)
+
+
+class FavoriteOut(BaseModel):
+    id: str
+    kind: str
+    target_id: str
+    name: str
+    subtitle: str | None = None
+    is_open: bool | None = None
